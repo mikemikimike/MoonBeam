@@ -15,16 +15,24 @@ import type {
   DocumentAnchor,
   DocumentRecord,
   HighlightColor,
+  ImportResult,
   NoteRecord,
+  ReadingPosition,
   TocItem
 } from '../../shared/types'
-import { EmptyState } from './components/EmptyState'
+import type { AppearanceSettings } from './components/AppearanceControls'
+import { Bookshelf } from './components/Bookshelf'
+import type { BookshelfView } from './components/Bookshelf'
+import { DEFAULT_BOOKSHELF_FILTERS } from './components/BookshelfControls'
+import type { BookshelfFilters } from './components/BookshelfControls'
 import { FlowReader } from './components/FlowReader'
 import { LeftDrawer } from './components/LeftDrawer'
 import { NoteHoverCard } from './components/NoteHoverCard'
 import { PdfReader } from './components/PdfReader'
-import { AttachedTutorContext, RightDrawer } from './components/RightDrawer'
-import { PopoverSelectionPayload, SelectionPopover } from './components/SelectionPopover'
+import { RightDrawer } from './components/RightDrawer'
+import type { AttachedTutorContext } from './components/RightDrawer'
+import { SelectionPopover } from './components/SelectionPopover'
+import type { PopoverSelectionPayload } from './components/SelectionPopover'
 import { SettingsModal } from './components/SettingsModal'
 import { TopBar } from './components/TopBar'
 
@@ -45,14 +53,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   hasAiSearchApiKey: false,
   aiSearchApiKeyPreview: '',
   aiSearchExtraBody: '',
-  fontSize: DEFAULT_APPEARANCE.fontSize,
-  paperWidth: DEFAULT_APPEARANCE.paperWidth,
-  paperMarginX: DEFAULT_APPEARANCE.paperMarginX,
-  pdfFitWidth: DEFAULT_APPEARANCE.pdfFitWidth,
-  readerFontFamily: DEFAULT_APPEARANCE.readerFontFamily,
-  uiFontFamily: DEFAULT_APPEARANCE.uiFontFamily,
-  accentColor: DEFAULT_APPEARANCE.accentColor,
-  paperBgPreset: DEFAULT_APPEARANCE.paperBgPreset,
+  ...DEFAULT_APPEARANCE,
   customPrompts: { ...DEFAULT_PROMPTS },
   temperature: 0.35,
   maxTokens: null,
@@ -62,6 +63,10 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 export const App: React.FC = () => {
   const [docs, setDocs] = useState<DocumentRecord[]>([])
+  const [libraryLoading, setLibraryLoading] = useState(true)
+  const [shelfView, setShelfView] = useState<BookshelfView>('all')
+  const [shelfSidebarExpanded, setShelfSidebarExpanded] = useState(false)
+  const [shelfFilters, setShelfFilters] = useState<BookshelfFilters>(DEFAULT_BOOKSHELF_FILTERS)
   const [activeDoc, setActiveDoc] = useState<DocumentRecord | null>(null)
   const [notes, setNotes] = useState<NoteRecord[]>([])
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
@@ -78,7 +83,12 @@ export const App: React.FC = () => {
   const [selection, setSelection] = useState<PopoverSelectionPayload | null>(null)
   const [attachedTutorContext, setAttachedTutorContext] = useState<AttachedTutorContext | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [previewAppearance, setPreviewAppearance] = useState<Partial<AppSettings> | null>(null)
+  const [previewAppearance, setPreviewAppearance] = useState<Partial<AppearanceSettings> | null>(null)
+  const [quickAppearance, setQuickAppearance] = useState<Partial<AppearanceSettings> | null>(null)
+  const appearanceQueue = useRef<{
+    pending: Partial<AppearanceSettings> | null
+    saving: Promise<void> | null
+  }>({ pending: null, saving: null })
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [isMaximized, setIsMaximized] = useState(false)
   const [topbarRevealed, setTopbarRevealed] = useState(false)
@@ -111,6 +121,8 @@ export const App: React.FC = () => {
   const toastTimerRef = useRef<number | null>(null)
   const hoverCloseTimerRef = useRef<number | null>(null)
   const dragCounterRef = useRef(0)
+  const activeDocIdRef = useRef<string | null>(null)
+  const navigationRef = useRef(0)
 
   const handleNoteHoverStart = useCallback((noteId: string, rect: DOMRect) => {
     if (hoverCloseTimerRef.current) {
@@ -144,11 +156,13 @@ export const App: React.FC = () => {
   }, [])
 
   const effectiveSettings = useMemo<AppSettings>(
-    () => (previewAppearance ? { ...settings, ...previewAppearance } : settings),
-    [settings, previewAppearance]
+    () => ({ ...settings, ...quickAppearance, ...previewAppearance }),
+    [settings, quickAppearance, previewAppearance]
   )
 
-  // Apply theme, accent palette, paper surface, typography, and layout CSS tokens
+  const uiStack = resolveFontStack(effectiveSettings.uiFontFamily, 'ui')
+  const readerStack = resolveFontStack(effectiveSettings.readerFontFamily, 'reader', uiStack)
+
   useEffect(() => {
     const root = document.documentElement
     const activeTheme = effectiveSettings.theme
@@ -156,8 +170,6 @@ export const App: React.FC = () => {
 
     const accentTokens = computeAccentTokens(effectiveSettings.accentColor, activeTheme)
     const palette = getPaperPalette(activeTheme, effectiveSettings.paperBgPreset)
-    const uiStack = resolveFontStack(effectiveSettings.uiFontFamily, 'ui')
-    const readerStack = resolveFontStack(effectiveSettings.readerFontFamily, 'reader', uiStack)
 
     root.style.setProperty('--reader-font-size', `${effectiveSettings.fontSize}px`)
     root.style.setProperty('--paper-max-width', `${effectiveSettings.paperWidth}px`)
@@ -179,19 +191,15 @@ export const App: React.FC = () => {
     root.style.setProperty('--bg-elevated', palette.bgElevated)
     root.style.setProperty('--bg-muted', palette.bgMuted)
     root.style.setProperty('--bg-hover', palette.bgHover)
-  }, [effectiveSettings])
+  }, [effectiveSettings, readerStack, uiStack])
 
   useEffect(() => {
     document.title = activeDoc ? `${activeDoc.title} - MoonBeam` : 'MoonBeam'
   }, [activeDoc])
 
-  const loadDocumentSideData = useCallback(async (doc: DocumentRecord) => {
-    const [noteList, chatList] = await Promise.all([
-      window.api.listNotes(doc.id),
-      window.api.listChatMessages(doc.id)
-    ])
-    setNotes(noteList)
-    setChatMessages(chatList)
+  const resetReader = useCallback(() => {
+    setNotes([])
+    setChatMessages([])
     setSelection(null)
     setHoveredNote(null)
     setAttachedTutorContext(null)
@@ -200,16 +208,43 @@ export const App: React.FC = () => {
     setChunks([])
     setPdfPage(1)
     setPdfTotalPages(0)
+    setPdfFitZoom(null)
+    setPdfPageJump(null)
+    setJumpTarget(null)
+    setTocJumpTarget(null)
     setCaptureMode(false)
   }, [])
 
   const openDoc = useCallback(
     async (doc: DocumentRecord) => {
+      if (activeDocIdRef.current === doc.id) return
+      const navigation = ++navigationRef.current
+      activeDocIdRef.current = doc.id
+      resetReader()
       setActiveDoc(doc)
-      await loadDocumentSideData(doc)
+      try {
+        const [noteList, chatList] = await Promise.all([
+          window.api.listNotes(doc.id),
+          window.api.listChatMessages(doc.id)
+        ])
+        if (navigation !== navigationRef.current) return
+        setNotes(noteList)
+        setChatMessages(chatList)
+      } catch {
+        if (navigation === navigationRef.current) showToast('无法加载笔记与对话')
+      }
     },
-    [loadDocumentSideData]
+    [resetReader, showToast]
   )
+
+  const returnToBookshelf = useCallback(() => {
+    navigationRef.current += 1
+    activeDocIdRef.current = null
+    resetReader()
+    setTopbarRevealed(false)
+    setActiveDoc(null)
+    requestAnimationFrame(() => document.getElementById('bookshelf-title')?.focus())
+  }, [resetReader])
 
   const refreshLibrary = useCallback(async (): Promise<DocumentRecord[]> => {
     const list = await window.api.listDocuments()
@@ -217,36 +252,51 @@ export const App: React.FC = () => {
     return list
   }, [])
 
-  const handleImportDialog = useCallback(async () => {
-    const res = await window.api.openFileDialog()
-    if (res.imported.length > 0) {
+  const handleImported = useCallback(async (result: ImportResult, fromReader: number | null) => {
+    if (result.imported.length > 0) {
       await refreshLibrary()
-      await openDoc(res.imported[0])
+      if (fromReader === navigationRef.current) void openDoc(result.imported[0])
       showToast(
-        res.imported.length === 1
-          ? `已导入《${res.imported[0].title}》`
-          : `已导入 ${res.imported.length} 份文档`
+        result.imported.length === 1
+          ? `已导入《${result.imported[0].title}》`
+          : `已导入 ${result.imported.length} 份文档`
       )
-    } else if (res.skipped.length > 0) {
-      showToast(res.skipped[0].reason)
+    } else if (result.skipped.length > 0) {
+      showToast(result.skipped[0].reason)
     }
   }, [openDoc, refreshLibrary, showToast])
 
+  const handleImportDialog = useCallback(async () => {
+    const fromReader = activeDocIdRef.current ? navigationRef.current : null
+    try {
+      await handleImported(await window.api.openFileDialog(), fromReader)
+    } catch {
+      showToast('无法导入文档')
+    }
+  }, [handleImported, showToast])
+
   // Initial boot
   useEffect(() => {
+    let cancelled = false
     void (async () => {
-      const [loadedSettings, list, maximized] = await Promise.all([
-        window.api.getSettings(),
-        window.api.listDocuments(),
-        window.api.isWindowMaximized()
-      ])
-      setSettings(loadedSettings)
-      setDocs(list)
-      setIsMaximized(maximized)
-      if (list.length > 0) {
-        await openDoc(list[0])
+      try {
+        const [loadedSettings, list, maximized] = await Promise.all([
+          window.api.getSettings(),
+          window.api.listDocuments(),
+          window.api.isWindowMaximized()
+        ])
+        if (cancelled) return
+        setSettings(loadedSettings)
+        setDocs(list)
+        setIsMaximized(maximized)
+      } catch {
+        if (!cancelled) showToast('无法加载书架')
+      } finally {
+        if (!cancelled) {
+          setLibraryLoading(false)
+          await window.api.notifyRendererReady()
+        }
       }
-      await window.api.notifyRendererReady()
     })()
 
     const unsubOpen = window.api.onOpenDocumentFromOS((doc) => {
@@ -265,41 +315,56 @@ export const App: React.FC = () => {
     })
 
     return () => {
+      cancelled = true
       unsubOpen()
       unsubFs()
       unsubMax()
       unsubImport()
     }
-  }, [handleImportDialog, openDoc, refreshLibrary])
+  }, [handleImportDialog, openDoc, refreshLibrary, showToast])
 
   const handleImportSample = useCallback(async () => {
-    const doc = await window.api.importSampleDocument()
-    await refreshLibrary()
-    await openDoc(doc)
-  }, [openDoc, refreshLibrary])
+    const navigation = navigationRef.current
+    try {
+      const doc = await window.api.importSampleDocument()
+      await refreshLibrary()
+      if (navigation === navigationRef.current) void openDoc(doc)
+    } catch {
+      showToast('无法打开示例文档')
+    }
+  }, [openDoc, refreshLibrary, showToast])
 
   const handleDeleteDoc = useCallback(
     async (docId: string) => {
       await window.api.deleteDocument(docId)
       const list = await refreshLibrary()
-      if (activeDoc?.id === docId) {
-        if (list.length > 0) {
-          await openDoc(list[0])
-        } else {
-          setActiveDoc(null)
-          setNotes([])
-          setChatMessages([])
-          setToc([])
-          setChunks([])
-        }
+      if (activeDocIdRef.current === docId) {
+        if (list.length) void openDoc(list[0])
+        else returnToBookshelf()
       }
       showToast('已移除文档')
     },
-    [activeDoc?.id, openDoc, refreshLibrary, showToast]
+    [openDoc, refreshLibrary, returnToBookshelf, showToast]
   )
+
+  const activeDocId = activeDoc?.id
+  const saveActivePosition = useCallback(({ scrollPos, pdfPage, readingPercent }: ReadingPosition) => {
+    if (!activeDocId) return
+    const updatedAt = Date.now()
+    setDocs((previous) => previous.map((doc) => doc.id === activeDocId ? {
+      ...doc,
+      updatedAt,
+      lastScrollPos: scrollPos,
+      lastPdfPage: pdfPage ?? doc.lastPdfPage,
+      readingPercent
+    } : doc))
+    void window.api.updateScrollPos(activeDocId, scrollPos, pdfPage, readingPercent)
+      .catch(() => showToast('无法保存阅读位置'))
+  }, [activeDocId, showToast])
 
   const handleParsed = useCallback(
     (docId: string, parsedToc: TocItem[], parsedChunks: DocChunkInput[]) => {
+      if (activeDocIdRef.current !== docId) return
       setToc(parsedToc)
       const materialized: DocChunk[] = parsedChunks.map((c, idx) => ({
         id: `${docId}-${idx}`,
@@ -362,6 +427,7 @@ export const App: React.FC = () => {
 
   const handleSaveSettings = useCallback(
     async (patch: AppSettingsUpdate) => {
+      await appearanceQueue.current.saving
       const updated = await window.api.saveSettings(patch)
       setSettings(updated)
       showToast('设置已保存')
@@ -369,30 +435,50 @@ export const App: React.FC = () => {
     [showToast]
   )
 
-  const handleToggleTheme = useCallback(async () => {
-    const next = settings.theme === 'light' ? 'dark' : 'light'
-    setSettings((prev) => ({ ...prev, theme: next }))
-    const updated = await window.api.saveSettings({ theme: next })
-    setSettings(updated)
-  }, [settings.theme])
+  const saveQuickAppearance = useCallback((patch: Partial<AppearanceSettings>): void => {
+    const queue = appearanceQueue.current
+    queue.pending = { ...queue.pending, ...patch }
+    setQuickAppearance((current) => ({ ...current, ...patch }))
+    if (queue.saving) return
 
-  const handleTogglePdfFitWidth = useCallback(async () => {
+    // Keep the preview responsive while coalescing changes made during an IPC save.
+    queue.saving = (async () => {
+      while (queue.pending) {
+        const pending = queue.pending
+        queue.pending = null
+        try {
+          setSettings(await window.api.saveSettings(pending))
+        } catch {
+          showToast('无法保存外观设置')
+        }
+        setQuickAppearance(queue.pending)
+      }
+    })().finally(() => {
+      queue.saving = null
+    })
+  }, [showToast])
+
+  const handleTogglePdfFitWidth = (): void => {
     const next = !effectiveSettings.pdfFitWidth
     if (!next && pdfFitZoom !== null) {
       setPdfZoom(Number(Math.min(2.4, Math.max(0.6, pdfFitZoom)).toFixed(2)))
     }
-    setSettings((prev) => ({ ...prev, pdfFitWidth: next }))
-    const updated = await window.api.saveSettings({ pdfFitWidth: next })
-    setSettings(updated)
-  }, [effectiveSettings.pdfFitWidth, pdfFitZoom])
+    saveQuickAppearance({ pdfFitWidth: next })
+  }
+
+  const closeSettings = useCallback(() => {
+    setPreviewAppearance(null)
+    setSettingsOpen(false)
+  }, [])
 
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.ctrlKey && e.key.toLowerCase() === 'b') {
         e.preventDefault()
-        setLeftOpen((v) => !v)
-      } else if (e.ctrlKey && e.key.toLowerCase() === 'l') {
+        if (activeDoc) setLeftOpen((v) => !v)
+        else setShelfSidebarExpanded((expanded) => !expanded)
+      } else if (activeDoc && e.ctrlKey && e.key.toLowerCase() === 'l') {
         e.preventDefault()
         setRightOpen((v) => !v)
       } else if (e.ctrlKey && e.key.toLowerCase() === 'o') {
@@ -403,7 +489,7 @@ export const App: React.FC = () => {
         void window.api.toggleFullscreen()
       } else if (e.key === 'Escape') {
         if (settingsOpen) {
-          setSettingsOpen(false)
+          closeSettings()
         } else if (selection) {
           setSelection(null)
         } else if (hoveredNote) {
@@ -415,7 +501,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [captureMode, handleImportDialog, hoveredNote, selection, settingsOpen])
+  }, [activeDoc, captureMode, closeSettings, handleImportDialog, hoveredNote, selection, settingsOpen])
 
   // Drag & drop files or folders from Windows Explorer
   const handleDragEnter = (e: React.DragEvent): void => {
@@ -449,25 +535,20 @@ export const App: React.FC = () => {
       .filter((p) => Boolean(p))
     if (filePaths.length === 0) return
 
-    const res = await window.api.importPaths(filePaths)
-    if (res.imported.length > 0) {
-      await refreshLibrary()
-      await openDoc(res.imported[0])
-      showToast(
-        res.imported.length === 1
-          ? `已导入《${res.imported[0].title}》`
-          : `已批量导入 ${res.imported.length} 份文档`
-      )
-    } else if (res.skipped.length > 0) {
-      showToast(res.skipped[0].reason)
+    const fromReader = activeDocIdRef.current ? navigationRef.current : null
+    try {
+      await handleImported(await window.api.importPaths(filePaths), fromReader)
+    } catch {
+      showToast('无法导入文档')
     }
   }
 
   const isPdf = activeDoc?.format === 'pdf'
+  const isFullscreenReading = isFullscreen && activeDoc !== null
 
   return (
     <div
-      className={`app-shell ${isFullscreen ? 'is-fullscreen' : ''} ${
+      className={`app-shell ${activeDoc ? '' : 'is-bookshelf'} ${isFullscreenReading ? 'is-reading-fullscreen' : ''} ${
         topbarRevealed ? 'topbar-revealed' : ''
       }`}
       onDragEnter={handleDragEnter}
@@ -479,14 +560,14 @@ export const App: React.FC = () => {
         if (hoveredNote) setHoveredNote(null)
       }}
     >
-      {isFullscreen && (
+      {isFullscreenReading && (
         <div
           className="topbar-hover-zone"
           onMouseEnter={() => setTopbarRevealed(true)}
         />
       )}
 
-      <div onMouseLeave={() => isFullscreen && setTopbarRevealed(false)}>
+      <div onMouseLeave={() => isFullscreenReading && setTopbarRevealed(false)}>
         <TopBar
           doc={activeDoc}
           leftOpen={leftOpen}
@@ -508,24 +589,26 @@ export const App: React.FC = () => {
           zoomStep={isPdf ? 0.15 : 0.1}
           pdfFitWidth={effectiveSettings.pdfFitWidth}
           captureMode={captureMode}
+          shelfSidebarExpanded={shelfSidebarExpanded}
+          onBackToBookshelf={returnToBookshelf}
+          onToggleShelfSidebar={() => setShelfSidebarExpanded((expanded) => !expanded)}
           onToggleLeft={() => setLeftOpen((v) => !v)}
           onToggleRight={() => setRightOpen((v) => !v)}
           onImport={() => void handleImportDialog()}
-          onToggleTheme={() => void handleToggleTheme()}
+          onToggleTheme={() => saveQuickAppearance({ theme: effectiveSettings.theme === 'light' ? 'dark' : 'light' })}
           onOpenSettings={() => setSettingsOpen(true)}
           onToggleFullscreen={() => void window.api.toggleFullscreen()}
           onZoomChange={(next) => {
             if (isPdf) {
               if (effectiveSettings.pdfFitWidth) {
-                setSettings((prev) => ({ ...prev, pdfFitWidth: false }))
-                void window.api.saveSettings({ pdfFitWidth: false }).then(setSettings)
+                saveQuickAppearance({ pdfFitWidth: false })
               }
               setPdfZoom(next)
             } else {
               setFlowZoom(next)
             }
           }}
-          onTogglePdfFitWidth={() => void handleTogglePdfFitWidth()}
+          onTogglePdfFitWidth={handleTogglePdfFitWidth}
           onPdfJumpPage={(page) => setPdfPageJump({ page, nonce: Date.now() })}
           onToggleCaptureMode={() => setCaptureMode((v) => !v)}
           onMinimizeWindow={() => void window.api.minimizeWindow()}
@@ -534,136 +617,159 @@ export const App: React.FC = () => {
         />
       </div>
 
-      <div className="workspace-body">
-        <LeftDrawer
-          open={leftOpen}
-          activeTab={leftTab}
-          onTabChange={setLeftTab}
+      {!activeDoc ? (
+        <Bookshelf
           docs={docs}
-          activeDoc={activeDoc}
-          toc={toc}
-          chunks={chunks}
-          customPrompts={settings.customPrompts}
-          onSelectDoc={(doc) => void openDoc(doc)}
+          loading={libraryLoading}
+          view={shelfView}
+          sidebarExpanded={shelfSidebarExpanded}
+          filters={shelfFilters}
+          appearanceSettings={effectiveSettings}
+          onViewChange={setShelfView}
+          onFiltersChange={setShelfFilters}
+          onAppearanceChange={saveQuickAppearance}
+          onOpenSettings={() => setSettingsOpen(true)}
           onImport={() => void handleImportDialog()}
-          onDeleteDoc={(docId) => void handleDeleteDoc(docId)}
-          onJumpToToc={(item) => {
-            if (activeDoc?.format === 'pdf' && item.pageNumber) {
-              setPdfPageJump({ page: item.pageNumber, nonce: Date.now() })
-            } else {
-              setTocJumpTarget({ headingId: item.id, nonce: Date.now() })
-            }
+          onOpenSample={() => void handleImportSample()}
+          onOpen={(doc) => void openDoc(doc)}
+          onNotice={showToast}
+          onCoverChange={(docId, coverId) => {
+            setDocs((previous) => previous.map((doc) => doc.id === docId ? { ...doc, coverId } : doc))
           }}
-          onOutlineSaved={(docId, outlineMd) => {
-            setDocs((prev) => prev.map((d) => (d.id === docId ? { ...d, outlineMd } : d)))
-            setActiveDoc((prev) => (prev && prev.id === docId ? { ...prev, outlineMd } : prev))
+          onFavoriteChange={(docId, isFavorite) => {
+            setDocs((previous) => previous.map((doc) => doc.id === docId ? { ...doc, isFavorite } : doc))
           }}
         />
-
-        <main style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
-          {!activeDoc ? (
-            <EmptyState
-              recentDocs={docs}
-              onImport={() => void handleImportDialog()}
-              onOpenSample={() => void handleImportSample()}
-              onSelectDoc={(doc) => void openDoc(doc)}
-            />
-          ) : activeDoc.format === 'pdf' ? (
-            <PdfReader
-              docId={activeDoc.id}
-              zoom={pdfZoom}
-              fitWidth={effectiveSettings.pdfFitWidth}
-              layoutMode={effectiveSettings.pdfLayoutMode}
-              captureMode={captureMode}
-              initialScrollPos={activeDoc.lastScrollPos}
-              notes={notes}
-              jumpTarget={jumpTarget}
-              pageJumpRequest={pdfPageJump}
-              onFitZoomChange={setPdfFitZoom}
-              onParsed={(parsedToc, parsedChunks, totalPages) => {
-                setPdfTotalPages(totalPages)
-                handleParsed(activeDoc.id, parsedToc, parsedChunks)
-              }}
-              onCurrentPageChange={setPdfPage}
-              onSelect={(payload) => {
-                setHoveredNote(null)
-                setSelection(payload)
-                if (payload.kind === 'capture') {
-                  setCaptureMode(false)
-                }
-              }}
-              onNoteClick={(noteId) => {
-                setFocusedNoteId(noteId)
-                setRightTab('notes')
-                setRightOpen(true)
-              }}
-              onNoteHoverStart={handleNoteHoverStart}
-              onNoteHoverEnd={handleNoteHoverEnd}
-              onScrollSave={(pos) => void window.api.updateScrollPos(activeDoc.id, pos)}
-            />
-          ) : (
-            <FlowReader
-              docId={activeDoc.id}
-              format={activeDoc.format}
-              zoom={flowZoom}
-              paperWidth={effectiveSettings.paperWidth}
-              paperMarginX={effectiveSettings.paperMarginX}
-              fontSize={effectiveSettings.fontSize}
-              readerFontFamily={effectiveSettings.readerFontFamily}
-              captureMode={captureMode}
-              initialScrollPos={activeDoc.lastScrollPos}
-              notes={notes}
-              jumpTarget={jumpTarget}
-              tocJumpTarget={tocJumpTarget}
-              onParsed={(parsedToc, parsedChunks) =>
-                handleParsed(activeDoc.id, parsedToc, parsedChunks)
+      ) : (
+        <div className="workspace-body">
+          <LeftDrawer
+            open={leftOpen}
+            activeTab={leftTab}
+            onTabChange={setLeftTab}
+            docs={docs}
+            activeDoc={activeDoc}
+            toc={toc}
+            chunks={chunks}
+            customPrompts={settings.customPrompts}
+            onSelectDoc={(doc) => void openDoc(doc)}
+            onImport={() => void handleImportDialog()}
+            onDeleteDoc={(docId) => void handleDeleteDoc(docId)}
+            onJumpToToc={(item) => {
+              if (activeDoc?.format === 'pdf' && item.pageNumber) {
+                setPdfPageJump({ page: item.pageNumber, nonce: Date.now() })
+              } else {
+                setTocJumpTarget({ headingId: item.id, nonce: Date.now() })
               }
-              onSelect={(payload) => {
-                setHoveredNote(null)
-                setSelection(payload)
-                if (payload.kind === 'capture') {
-                  setCaptureMode(false)
-                }
-              }}
-              onNoteClick={(noteId) => {
-                setFocusedNoteId(noteId)
-                setRightTab('notes')
-                setRightOpen(true)
-              }}
-              onNoteHoverStart={handleNoteHoverStart}
-              onNoteHoverEnd={handleNoteHoverEnd}
-              onScrollSave={(pos) => void window.api.updateScrollPos(activeDoc.id, pos)}
-            />
-          )}
-        </main>
+            }}
+            onOutlineSaved={(docId, outlineMd) => {
+              setDocs((prev) => prev.map((d) => (d.id === docId ? { ...d, outlineMd } : d)))
+              setActiveDoc((prev) => (prev && prev.id === docId ? { ...prev, outlineMd } : prev))
+            }}
+          />
 
-        <RightDrawer
-          open={rightOpen}
-          activeTab={rightTab}
-          onTabChange={setRightTab}
-          activeDoc={activeDoc}
-          customPrompts={settings.customPrompts}
-          notes={notes}
-          focusedNoteId={focusedNoteId}
-          chatMessages={chatMessages}
-          attachedContext={attachedTutorContext}
-          onClearAttachedContext={() => setAttachedTutorContext(null)}
-          onChatSaved={(msg) => setChatMessages((prev) => [...prev, msg])}
-          onClearChat={() => {
-            if (!activeDoc) return
-            void window.api.clearChatMessages(activeDoc.id).then(() => setChatMessages([]))
-          }}
-          onSaveNote={handleSaveNote}
-          onUpdateNote={handleUpdateNote}
-          onDeleteNote={handleDeleteNote}
-          onJumpToNote={(note) => {
-            if (!note.anchor) return
-            setFocusedNoteId(note.id)
-            setJumpTarget({ anchor: note.anchor, noteId: note.id, nonce: Date.now() })
-          }}
-          onExportNotes={handleExportNotes}
-        />
-      </div>
+          <main style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
+            {activeDoc.format === 'pdf' ? (
+              <PdfReader
+                key={activeDoc.id}
+                docId={activeDoc.id}
+                zoom={pdfZoom}
+                fitWidth={effectiveSettings.pdfFitWidth}
+                layoutMode={effectiveSettings.pdfLayoutMode}
+                captureMode={captureMode}
+                initialScrollPos={activeDoc.lastScrollPos}
+                initialPdfPage={activeDoc.lastPdfPage}
+                initialReadingPercent={activeDoc.readingPercent}
+                notes={notes}
+                jumpTarget={jumpTarget}
+                pageJumpRequest={pdfPageJump}
+                onFitZoomChange={setPdfFitZoom}
+                onParsed={(parsedToc, parsedChunks, totalPages) => {
+                  setPdfTotalPages(totalPages)
+                  handleParsed(activeDoc.id, parsedToc, parsedChunks)
+                }}
+                onCurrentPageChange={setPdfPage}
+                onSelect={(payload) => {
+                  setHoveredNote(null)
+                  setSelection(payload)
+                  if (payload.kind === 'capture') {
+                    setCaptureMode(false)
+                  }
+                }}
+                onNoteClick={(noteId) => {
+                  setFocusedNoteId(noteId)
+                  setRightTab('notes')
+                  setRightOpen(true)
+                }}
+                onNoteHoverStart={handleNoteHoverStart}
+                onNoteHoverEnd={handleNoteHoverEnd}
+                onScrollSave={saveActivePosition}
+              />
+            ) : (
+              <FlowReader
+                key={activeDoc.id}
+                docId={activeDoc.id}
+                format={activeDoc.format}
+                zoom={flowZoom}
+                paperWidth={effectiveSettings.paperWidth}
+                paperMarginX={effectiveSettings.paperMarginX}
+                fontSize={effectiveSettings.fontSize}
+                readerFontFamily={readerStack}
+                captureMode={captureMode}
+                initialScrollPos={activeDoc.lastScrollPos}
+                initialReadingPercent={activeDoc.readingPercent}
+                notes={notes}
+                jumpTarget={jumpTarget}
+                tocJumpTarget={tocJumpTarget}
+                onParsed={(parsedToc, parsedChunks) =>
+                  handleParsed(activeDoc.id, parsedToc, parsedChunks)
+                }
+                onSelect={(payload) => {
+                  setHoveredNote(null)
+                  setSelection(payload)
+                  if (payload.kind === 'capture') {
+                    setCaptureMode(false)
+                  }
+                }}
+                onNoteClick={(noteId) => {
+                  setFocusedNoteId(noteId)
+                  setRightTab('notes')
+                  setRightOpen(true)
+                }}
+                onNoteHoverStart={handleNoteHoverStart}
+                onNoteHoverEnd={handleNoteHoverEnd}
+                onScrollSave={saveActivePosition}
+              />
+            )}
+          </main>
+
+          <RightDrawer
+            open={rightOpen}
+            activeTab={rightTab}
+            onTabChange={setRightTab}
+            activeDoc={activeDoc}
+            customPrompts={settings.customPrompts}
+            notes={notes}
+            focusedNoteId={focusedNoteId}
+            chatMessages={chatMessages}
+            attachedContext={attachedTutorContext}
+            onClearAttachedContext={() => setAttachedTutorContext(null)}
+            onChatSaved={(msg) => setChatMessages((prev) => [...prev, msg])}
+            onClearChat={() => {
+              if (!activeDoc) return
+              void window.api.clearChatMessages(activeDoc.id).then(() => setChatMessages([]))
+            }}
+            onSaveNote={handleSaveNote}
+            onUpdateNote={handleUpdateNote}
+            onDeleteNote={handleDeleteNote}
+            onJumpToNote={(note) => {
+              if (!note.anchor) return
+              setFocusedNoteId(note.id)
+              setJumpTarget({ anchor: note.anchor, noteId: note.id, nonce: Date.now() })
+            }}
+            onExportNotes={handleExportNotes}
+          />
+        </div>
+      )}
 
       {activeDoc && selection && (
         <SelectionPopover
@@ -707,24 +813,23 @@ export const App: React.FC = () => {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
-        onClose={() => {
-          setPreviewAppearance(null)
-          setSettingsOpen(false)
-        }}
+        onClose={closeSettings}
         onSave={handleSaveSettings}
         onPreviewChange={setPreviewAppearance}
       />
 
       {isDraggingFiles && (
         <div className="drop-overlay">
-          <strong style={{ fontSize: 18, color: 'var(--accent)' }}>松开鼠标以打开文档</strong>
+          <strong style={{ fontSize: 18, color: 'var(--accent)' }}>
+            {activeDoc ? '松开鼠标以打开文档' : '松开鼠标以添加到书架'}
+          </strong>
           <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
             支持 PDF、Markdown、Word 与 TXT 文件
           </span>
         </div>
       )}
 
-      {toast && <div className="toast-banner">{toast}</div>}
+      {toast && <div className="toast-banner" role="status">{toast}</div>}
     </div>
   )
 }

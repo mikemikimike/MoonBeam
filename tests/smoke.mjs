@@ -7,6 +7,98 @@ import zlib from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import katex from 'katex'
 import { marked } from 'marked'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ts from 'typescript'
+import { createServer } from 'vite'
+
+async function importTypeScript(relativePath) {
+  const source = fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8')
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+}
+
+test('Existing libraries preserve reading position and persist progress, covers, and favorites', async () => {
+  const { LibraryDatabase } = await importTypeScript('../src/main/db.ts')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'moonbeam-bookshelf-'))
+  const dbPath = path.join(root, 'library.db')
+  let library
+  try {
+    const legacy = new DatabaseSync(dbPath)
+    legacy.exec(`CREATE TABLE documents (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, format TEXT NOT NULL, file_path TEXT,
+      file_hash TEXT, outline_md TEXT, last_scroll_pos REAL DEFAULT 0,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    ); INSERT INTO documents VALUES ('doc', 'Paper', 'pdf', 'files/doc.pdf', 'hash', NULL, 320, 1, 1);`)
+    legacy.close()
+
+    library = new LibraryDatabase(dbPath, root)
+    assert.equal(library.getDocument('doc').lastScrollPos, 320)
+    assert.equal(library.getDocument('doc').lastPdfPage, 1)
+    assert.equal(library.getDocument('doc').readingPercent, null)
+    assert.equal(library.getDocument('doc').isFavorite, false)
+    assert.equal(library.listDocuments()[0].coverId, null)
+    library.updateScrollPos('doc', 820, 4, 50)
+    library.updateScrollPos('doc', 920, 4)
+    const firstCover = library.setDocumentCover('doc', Uint8Array.of(1, 2))
+    const secondCover = library.setDocumentCover('doc', Uint8Array.of(3, 4))
+    assert.notEqual(firstCover, secondCover)
+    assert.equal(library.readDocumentCover('doc', firstCover), null)
+    const beforeFavorite = library.getDocument('doc').updatedAt
+    library.setDocumentFavorite('doc', true)
+    assert.equal(library.getDocument('doc').updatedAt, beforeFavorite)
+    library.close()
+    library = null
+
+    library = new LibraryDatabase(dbPath, root)
+    const [doc] = library.listDocuments()
+    assert.equal(doc.coverId, secondCover)
+    assert.equal(doc.lastScrollPos, 920)
+    assert.equal(doc.lastPdfPage, 4)
+    assert.equal(doc.readingPercent, 50)
+    assert.equal(doc.isFavorite, true)
+    library.setDocumentFavorite('doc', false)
+    assert.equal(library.getDocument('doc').isFavorite, false)
+    library.updateScrollPos('doc', 0, 1, 0)
+    assert.equal(library.getDocument('doc').readingPercent, 0)
+    assert.deepEqual(library.readDocumentCover('doc', secondCover), Uint8Array.of(3, 4))
+    library.resetDocumentCover('doc')
+    assert.equal(library.getDocument('doc').coverId, null)
+    assert.equal(library.readDocumentCover('doc', secondCover), null)
+    const finalCover = library.setDocumentCover('doc', Uint8Array.of(5))
+    library.deleteDocument('doc')
+    assert.equal(library.readDocumentCover('doc', finalCover), null)
+  } finally {
+    library?.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('Reading percentages use available scroll distance or PDF page count', async () => {
+  const { calculateReadingPercent, getScrollReadingPercent } = await importTypeScript(
+    '../src/renderer/src/engine/readingPercent.ts'
+  )
+  assert.equal(getScrollReadingPercent({ scrollTop: 0, scrollHeight: 1600, clientHeight: 600 }), 0)
+  assert.equal(getScrollReadingPercent({ scrollTop: 500, scrollHeight: 1600, clientHeight: 600 }), 50)
+  assert.equal(getScrollReadingPercent({ scrollTop: 999.8, scrollHeight: 1600, clientHeight: 600 }), 100)
+  assert.equal(getScrollReadingPercent({ scrollTop: 0, scrollHeight: 600, clientHeight: 600 }), 100)
+  assert.equal(calculateReadingPercent(2, 4), 50)
+  assert.equal(calculateReadingPercent(1, 3), 33)
+  assert.equal(calculateReadingPercent(11, 10), 100)
+})
+
+test('Reading resumes at the saved position when unchanged and follows progress after reflow', async () => {
+  const { getRestoredScrollTop } = await importTypeScript('../src/renderer/src/engine/readingPercent.ts')
+  const stage = (scrollHeight) => ({ scrollHeight, clientHeight: 600 })
+  assert.equal(getRestoredScrollTop(stage(1600), 518, 52), 518)
+  assert.equal(getRestoredScrollTop(stage(1100), 518, 52), 260)
+  assert.equal(getRestoredScrollTop(stage(2600), 518, 52), 1040)
+  assert.equal(getRestoredScrollTop(stage(1600), 0, 100), 0)
+  assert.equal(getRestoredScrollTop(stage(1600), 900, null), 900)
+  assert.equal(getRestoredScrollTop(stage(1600), 1200, null), 1000)
+})
 
 test('SQLite schema, FTS5 triggers, notes anchors, chat, and cascade delete', () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bandu-test-'))
@@ -149,6 +241,29 @@ test('Markdown + KaTeX math protection preserves underscores and asterisks', () 
   assert.ok(!html.includes('@@BANDU_MATH_'), 'No unreplaced math placeholders should remain')
 })
 
+test('The bookshelf exposes an exit control when the app is fullscreen', async () => {
+  const server = await createServer({
+    configFile: false,
+    esbuild: { jsx: 'automatic' },
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null }
+  })
+  try {
+    const { TopBar } = await server.ssrLoadModule('/src/renderer/src/components/TopBar.tsx')
+    const renderBookshelfBar = (isFullscreen) => renderToStaticMarkup(createElement(TopBar, {
+      doc: null,
+      isFullscreen,
+      isMaximized: false,
+      pdfPage: 1,
+      shelfSidebarExpanded: false
+    }))
+    assert.match(renderBookshelfBar(true), /<button[^>]*aria-label="退出全屏"/)
+    assert.match(renderBookshelfBar(false), /<button[^>]*aria-label="最大化"/)
+  } finally {
+    await server.close()
+  }
+})
+
 test('Generated resources/icon.png is transparent RGBA with zero corner background and icon.ico is valid', () => {
   const pngBuf = fs.readFileSync(path.resolve('resources/icon.png'))
   const icoStat = fs.statSync(path.resolve('resources/icon.ico'))
@@ -256,4 +371,15 @@ test('First-tier enhancements (#3 theme accent/tint, #7 width/margins/PDF fit-wi
     flowSrc.includes('paperWidth') && flowSrc.includes('scrollRatioRef'),
     'FlowReader should apply paperWidth and preserve scroll position on layout/font change'
   )
+})
+
+
+test('The bookshelf appearance drawer and reader settings share appearance controls', () => {
+  const shelfControls = fs.readFileSync(path.resolve('src/renderer/src/components/BookshelfControls.tsx'), 'utf8')
+  const readerSettings = fs.readFileSync(path.resolve('src/renderer/src/components/SettingsModal.tsx'), 'utf8')
+  const shelfStyles = fs.readFileSync(path.resolve('src/renderer/src/styles/bookshelf.css'), 'utf8')
+  assert.match(shelfControls, /<AppearanceControls\b/)
+  assert.match(readerSettings, /<AppearanceControls\b/)
+  assert.match(shelfStyles, /--shelf-accent:\s*var\(--accent\)/)
+  assert.match(shelfStyles, /--shelf-canvas:\s*var\(--bg-app\)/)
 })

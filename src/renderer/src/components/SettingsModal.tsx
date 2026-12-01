@@ -1,28 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import {
-  BookOpen,
-  Check,
-  CheckCircle2,
-  FolderOpen,
-  Moon,
-  MoveHorizontal,
-  Pipette,
-  Plus,
-  RotateCcw,
-  ScrollText,
-  Sun,
-  X,
-  XCircle
-} from 'lucide-react'
-import {
-  ACCENT_PRESETS,
-  computeAccentTokens,
-  DEFAULT_APPEARANCE,
-  FONT_PRESETS,
-  getPaperPalette,
-  PAPER_BG_PRESETS,
-  resolveFontStack
-} from '../../../shared/appearance'
+import { CheckCircle2, FolderOpen, Plus, RotateCcw, X, XCircle } from 'lucide-react'
 import { DEFAULT_PROMPTS, PROMPT_META } from '../../../shared/defaultPrompts'
 import type {
   AppSettings,
@@ -30,18 +7,18 @@ import type {
   CloseBehavior,
   CustomModelPreset,
   CustomPrompts,
-  PaperBgPreset,
-  PdfLayoutMode,
   SearchProvider,
   TestConnectionResult
 } from '../../../shared/types'
+import { AppearanceControls } from './AppearanceControls'
+import type { AppearanceSettings } from './AppearanceControls'
 
 interface SettingsModalProps {
   open: boolean
   settings: AppSettings
   onClose: () => void
   onSave: (patch: AppSettingsUpdate) => Promise<void>
-  onPreviewChange?: (patch: Partial<AppSettings> | null) => void
+  onPreviewChange?: (patch: Partial<AppearanceSettings> | null) => void
 }
 
 interface ModelPresetOption {
@@ -154,17 +131,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiSearchApiKeyInput, setAiSearchApiKeyInput] = useState('')
   const [aiSearchExtraBody, setAiSearchExtraBody] = useState(settings.aiSearchExtraBody)
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(settings.theme)
-  const [fontSize, setFontSize] = useState(settings.fontSize)
-  const [paperWidth, setPaperWidth] = useState(settings.paperWidth)
-  const [paperMarginX, setPaperMarginX] = useState(settings.paperMarginX)
-  const [pdfFitWidth, setPdfFitWidth] = useState(settings.pdfFitWidth)
-  const [readerFontFamily, setReaderFontFamily] = useState(settings.readerFontFamily)
-  const [uiFontFamily, setUiFontFamily] = useState(settings.uiFontFamily)
-  const [accentColor, setAccentColor] = useState(settings.accentColor)
-  const [paperBgPreset, setPaperBgPreset] = useState<PaperBgPreset>(settings.paperBgPreset)
-  const [localFonts, setLocalFonts] = useState<string[]>([])
-  const [pdfLayoutMode, setPdfLayoutMode] = useState<PdfLayoutMode>(settings.pdfLayoutMode)
+  const [appearancePatch, setAppearancePatch] = useState<Partial<AppearanceSettings>>({})
   const [closeBehavior, setCloseBehavior] = useState<CloseBehavior>(settings.closeBehavior)
 
   const [prompts, setPrompts] = useState<CustomPrompts>(settings.customPrompts)
@@ -196,16 +163,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAiSearchModel(settings.aiSearchModel ?? '')
     setAiSearchApiKeyInput('')
     setAiSearchExtraBody(settings.aiSearchExtraBody ?? '')
-    setTheme(settings.theme)
-    setFontSize(settings.fontSize)
-    setPaperWidth(settings.paperWidth)
-    setPaperMarginX(settings.paperMarginX)
-    setPdfFitWidth(settings.pdfFitWidth)
-    setReaderFontFamily(settings.readerFontFamily)
-    setUiFontFamily(settings.uiFontFamily)
-    setAccentColor(settings.accentColor)
-    setPaperBgPreset(settings.paperBgPreset)
-    setPdfLayoutMode(settings.pdfLayoutMode)
+    setAppearancePatch({})
     setCloseBehavior(settings.closeBehavior)
     setPrompts({ ...DEFAULT_PROMPTS, ...settings.customPrompts })
     setTemperature(settings.temperature)
@@ -214,27 +172,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     void window.api.getDataDir().then(setDataDir)
     void window.api.getAppVersion().then(setAppVersion)
   }, [open, settings])
-
-  // Silently populate local system font suggestions once when Appearance tab opens
-  useEffect(() => {
-    if (!open || tab !== 'appearance' || localFonts.length > 0 || !window.queryLocalFonts) return
-    let cancelled = false
-    void window
-      .queryLocalFonts()
-      .then((list) => {
-        if (cancelled) return
-        const families = Array.from(new Set(list.map((item) => item.family).filter(Boolean))).sort(
-          (a, b) => a.localeCompare(b, 'zh-CN')
-        )
-        setLocalFonts(families)
-      })
-      .catch(() => {
-        // Ignore silent font permission errors; manual input stays available
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open, tab, localFonts.length])
 
   if (!open) return null
 
@@ -277,41 +214,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }
 
-  const emitAppearancePreview = (patch: Partial<AppSettings>): void => {
-    onPreviewChange?.({
-      theme,
-      fontSize,
-      paperWidth,
-      paperMarginX,
-      pdfFitWidth,
-      pdfLayoutMode,
-      readerFontFamily,
-      uiFontFamily,
-      accentColor,
-      paperBgPreset,
-      ...patch
-    })
-  }
-
-  const handleResetAppearance = (): void => {
-    setFontSize(DEFAULT_APPEARANCE.fontSize)
-    setPaperWidth(DEFAULT_APPEARANCE.paperWidth)
-    setPaperMarginX(DEFAULT_APPEARANCE.paperMarginX)
-    setPdfFitWidth(DEFAULT_APPEARANCE.pdfFitWidth)
-    setReaderFontFamily(DEFAULT_APPEARANCE.readerFontFamily)
-    setUiFontFamily(DEFAULT_APPEARANCE.uiFontFamily)
-    setAccentColor(DEFAULT_APPEARANCE.accentColor)
-    setPaperBgPreset(DEFAULT_APPEARANCE.paperBgPreset)
-    emitAppearancePreview({
-      fontSize: DEFAULT_APPEARANCE.fontSize,
-      paperWidth: DEFAULT_APPEARANCE.paperWidth,
-      paperMarginX: DEFAULT_APPEARANCE.paperMarginX,
-      pdfFitWidth: DEFAULT_APPEARANCE.pdfFitWidth,
-      readerFontFamily: DEFAULT_APPEARANCE.readerFontFamily,
-      uiFontFamily: DEFAULT_APPEARANCE.uiFontFamily,
-      accentColor: DEFAULT_APPEARANCE.accentColor,
-      paperBgPreset: DEFAULT_APPEARANCE.paperBgPreset
-    })
+  const changeAppearance = (patch: Partial<AppearanceSettings>): void => {
+    const next = { ...appearancePatch, ...patch }
+    setAppearancePatch(next)
+    onPreviewChange?.(next)
   }
 
   const handleSave = async (): Promise<void> => {
@@ -326,7 +232,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         fastModel,
         ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
         customModelPresets: customPresets,
-        theme,
         searchProvider,
         ...(searchApiKeyInput.trim() ? { searchApiKey: searchApiKeyInput.trim() } : {}),
         searxngUrl,
@@ -334,15 +239,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         aiSearchModel,
         ...(aiSearchApiKeyInput.trim() ? { aiSearchApiKey: aiSearchApiKeyInput.trim() } : {}),
         aiSearchExtraBody,
-        fontSize,
-        paperWidth,
-        paperMarginX,
-        pdfFitWidth,
-        readerFontFamily,
-        uiFontFamily,
-        accentColor,
-        paperBgPreset,
-        pdfLayoutMode,
+        ...appearancePatch,
         closeBehavior,
         customPrompts: prompts,
         temperature,
@@ -675,369 +572,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </section>
           )}
 
-          {tab === 'appearance' &&
-            (() => {
-              const previewPalette = getPaperPalette(theme, paperBgPreset)
-              const previewAccent = computeAccentTokens(accentColor, theme)
-              const previewUiStack = resolveFontStack(uiFontFamily, 'ui')
-              const previewReaderStack = resolveFontStack(readerFontFamily, 'reader', previewUiStack)
-              const widthPct = Math.round(48 + ((paperWidth - 640) / (1400 - 640)) * 46)
-              const padPx = Math.round(8 + ((paperMarginX - 16) / (96 - 16)) * 20)
-              const readerTilePresets = FONT_PRESETS.filter((f) =>
-                ['', 'serif', 'kaiti'].includes(f.id)
-              )
-              const uiTilePresets = FONT_PRESETS.filter((f) => ['', 'serif'].includes(f.id))
-
-              return (
-                <>
-                  {/* 1. Live visual mini-page preview */}
-                  <div
-                    className="appearance-mini-stage"
-                    style={{ background: previewPalette.bgApp, fontFamily: previewUiStack }}
-                  >
-                    <button
-                      className="appearance-reset-btn"
-                      onClick={handleResetAppearance}
-                      title="恢复默认外观与排版"
-                    >
-                      <RotateCcw size={12} />
-                      <span>重置</span>
-                    </button>
-
-                    <div
-                      className="appearance-mini-sheet"
-                      style={{
-                        width: `${widthPct}%`,
-                        padding: `10px ${padPx}px`,
-                        background: previewPalette.bgPaper,
-                        color: theme === 'dark' ? '#e6e3da' : '#23221e',
-                        fontFamily: previewReaderStack
-                      }}
-                    >
-                      <div className="appearance-mini-head">
-                        <span
-                          className="appearance-mini-pill"
-                          style={{
-                            background: previewAccent.accent,
-                            color: previewAccent.accentText,
-                            fontFamily: previewUiStack
-                          }}
-                        >
-                          月光
-                        </span>
-                        <span
-                          className="appearance-mini-title"
-                          style={{ fontSize: Math.max(11.5, fontSize * 0.72) }}
-                        >
-                          纸张与排版预览
-                        </span>
-                      </div>
-                      <div
-                        className="appearance-mini-line"
-                        style={{
-                          fontSize: Math.max(10.5, fontSize * 0.64),
-                          color: theme === 'dark' ? '#b1ada2' : '#5c594f'
-                        }}
-                      >
-                        The quick brown fox · 静心阅读每一行文字
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2. Theme + Paper tint + Accent color */}
-                  <div className="appearance-row">
-                    <span className="appearance-row-label">底色</span>
-                    <div className="segmented-control">
-                      <button
-                        className={`segmented-btn ${theme === 'light' ? 'active' : ''}`}
-                        onClick={() => {
-                          setTheme('light')
-                          emitAppearancePreview({ theme: 'light' })
-                        }}
-                        title="浅色模式"
-                      >
-                        <Sun size={13} />
-                        <span>浅色</span>
-                      </button>
-                      <button
-                        className={`segmented-btn ${theme === 'dark' ? 'active' : ''}`}
-                        onClick={() => {
-                          setTheme('dark')
-                          emitAppearancePreview({ theme: 'dark' })
-                        }}
-                        title="深色模式"
-                      >
-                        <Moon size={13} />
-                        <span>深色</span>
-                      </button>
-                    </div>
-
-                    <div className="paper-swatch-row">
-                      {PAPER_BG_PRESETS.map((p) => {
-                        const active = paperBgPreset === p.id
-                        const swatchBg = theme === 'dark' ? p.swatchDark : p.swatchLight
-                        const pal = theme === 'dark' ? p.dark : p.light
-                        return (
-                          <button
-                            key={p.id}
-                            className={`paper-swatch ${active ? 'active' : ''}`}
-                            style={{
-                              background: swatchBg,
-                              color: theme === 'dark' ? '#e6e3da' : '#23221e'
-                            }}
-                            title={p.label}
-                            aria-label={p.label}
-                            onClick={() => {
-                              setPaperBgPreset(p.id)
-                              emitAppearancePreview({ paperBgPreset: p.id })
-                            }}
-                          >
-                            <span
-                              className="paper-swatch-card"
-                              style={{ background: pal.bgPaper }}
-                            />
-                            <span className="paper-swatch-name">{p.label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="appearance-row">
-                    <span className="appearance-row-label">强调色</span>
-                    <div className="color-swatch-row">
-                      {ACCENT_PRESETS.map((preset) => {
-                        const active = accentColor === preset.id
-                        return (
-                          <button
-                            key={preset.label}
-                            className={`color-swatch ${active ? 'active' : ''}`}
-                            style={{ background: preset.swatch }}
-                            title={preset.label}
-                            aria-label={preset.label}
-                            onClick={() => {
-                              setAccentColor(preset.id)
-                              emitAppearancePreview({ accentColor: preset.id })
-                            }}
-                          >
-                            {active && <Check size={12} color="#ffffff" strokeWidth={3} />}
-                          </button>
-                        )
-                      })}
-
-                      <label
-                        className={`color-picker-pill ${
-                          accentColor && !ACCENT_PRESETS.some((p) => p.id === accentColor)
-                            ? 'active'
-                            : ''
-                        }`}
-                        title="自定义颜色"
-                      >
-                        <Pipette size={12} />
-                        <input
-                          type="color"
-                          className="color-picker-native"
-                          value={accentColor || (theme === 'dark' ? '#6ab097' : '#2f5e4e')}
-                          onChange={(e) => {
-                            const next = e.target.value.toLowerCase()
-                            setAccentColor(next)
-                            emitAppearancePreview({ accentColor: next })
-                          }}
-                        />
-                        {accentColor && !ACCENT_PRESETS.some((p) => p.id === accentColor) && (
-                          <span>{accentColor.toUpperCase()}</span>
-                        )}
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* 3. Visual Aa Font selectors */}
-                  <datalist id="moonbeam-local-fonts">
-                    {localFonts.map((fam) => (
-                      <option key={fam} value={fam} />
-                    ))}
-                  </datalist>
-
-                  <div className="font-group-grid">
-                    <div className="font-group-card">
-                      <span className="appearance-row-label">正文字体</span>
-                      <div className="font-tile-row">
-                        {readerTilePresets.map((f) => {
-                          const active = readerFontFamily === f.id
-                          const shortLabel = f.id === '' ? '无衬线' : f.id === 'serif' ? '衬线' : '楷体'
-                          return (
-                            <button
-                              key={f.id || 'default'}
-                              className={`font-tile ${active ? 'active' : ''}`}
-                              title={f.label}
-                              onClick={() => {
-                                setReaderFontFamily(f.id)
-                                emitAppearancePreview({ readerFontFamily: f.id })
-                              }}
-                            >
-                              <span className="font-tile-aa" style={{ fontFamily: f.previewFamily }}>
-                                Aa
-                              </span>
-                              <span className="font-tile-name">{shortLabel}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                      <input
-                        className="form-input font-custom-input"
-                        list="moonbeam-local-fonts"
-                        value={
-                          FONT_PRESETS.some((f) => f.id === readerFontFamily)
-                            ? ''
-                            : readerFontFamily
-                        }
-                        onChange={(e) => {
-                          const next = e.target.value
-                          setReaderFontFamily(next)
-                          emitAppearancePreview({ readerFontFamily: next })
-                        }}
-                        placeholder="其他本机字体…"
-                      />
-                    </div>
-
-                    <div className="font-group-card">
-                      <span className="appearance-row-label">界面字体</span>
-                      <div className="font-tile-row">
-                        {uiTilePresets.map((f) => {
-                          const active = uiFontFamily === f.id
-                          const shortLabel = f.id === '' ? '系统' : '衬线'
-                          return (
-                            <button
-                              key={f.id || 'default'}
-                              className={`font-tile ${active ? 'active' : ''}`}
-                              title={f.label}
-                              onClick={() => {
-                                setUiFontFamily(f.id)
-                                emitAppearancePreview({ uiFontFamily: f.id })
-                              }}
-                            >
-                              <span className="font-tile-aa" style={{ fontFamily: f.previewFamily }}>
-                                Aa
-                              </span>
-                              <span className="font-tile-name">{shortLabel}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                      <input
-                        className="form-input font-custom-input"
-                        list="moonbeam-local-fonts"
-                        value={FONT_PRESETS.some((f) => f.id === uiFontFamily) ? '' : uiFontFamily}
-                        onChange={(e) => {
-                          const next = e.target.value
-                          setUiFontFamily(next)
-                          emitAppearancePreview({ uiFontFamily: next })
-                        }}
-                        placeholder="其他本机字体…"
-                      />
-                    </div>
-                  </div>
-
-                  {/* 4. Compact sliders + PDF segmented controls */}
-                  <div className="layout-slider-grid">
-                    <div className="layout-slider-item">
-                      <div className="layout-slider-head">
-                        <span>字号</span>
-                        <strong>{fontSize.toFixed(1)} px</strong>
-                      </div>
-                      <input
-                        type="range"
-                        min={14.5}
-                        max={20}
-                        step={0.5}
-                        value={fontSize}
-                        onChange={(e) => {
-                          const v = Number(e.target.value)
-                          setFontSize(v)
-                          emitAppearancePreview({ fontSize: v })
-                        }}
-                      />
-                    </div>
-
-                    <div className="layout-slider-item">
-                      <div className="layout-slider-head">
-                        <span>纸宽</span>
-                        <strong>{paperWidth} px</strong>
-                      </div>
-                      <input
-                        type="range"
-                        min={640}
-                        max={1400}
-                        step={20}
-                        value={paperWidth}
-                        onChange={(e) => {
-                          const v = Number(e.target.value)
-                          setPaperWidth(v)
-                          emitAppearancePreview({ paperWidth: v })
-                        }}
-                      />
-                    </div>
-
-                    <div className="layout-slider-item">
-                      <div className="layout-slider-head">
-                        <span>边距</span>
-                        <strong>{paperMarginX} px</strong>
-                      </div>
-                      <input
-                        type="range"
-                        min={16}
-                        max={96}
-                        step={2}
-                        value={paperMarginX}
-                        onChange={(e) => {
-                          const v = Number(e.target.value)
-                          setPaperMarginX(v)
-                          emitAppearancePreview({ paperMarginX: v })
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="appearance-row" style={{ marginBottom: 0 }}>
-                    <span className="appearance-row-label">PDF</span>
-                    <div className="segmented-control">
-                      <button
-                        className={`segmented-btn ${pdfLayoutMode === 'scroll' ? 'active' : ''}`}
-                        onClick={() => {
-                          setPdfLayoutMode('scroll')
-                          emitAppearancePreview({ pdfLayoutMode: 'scroll' })
-                        }}
-                      >
-                        <ScrollText size={13} />
-                        <span>连续</span>
-                      </button>
-                      <button
-                        className={`segmented-btn ${pdfLayoutMode === 'paged' ? 'active' : ''}`}
-                        onClick={() => {
-                          setPdfLayoutMode('paged')
-                          emitAppearancePreview({ pdfLayoutMode: 'paged' })
-                        }}
-                      >
-                        <BookOpen size={13} />
-                        <span>单页</span>
-                      </button>
-                    </div>
-
-                    <button
-                      className={`segmented-btn standalone ${pdfFitWidth ? 'active' : ''}`}
-                      onClick={() => {
-                        const next = !pdfFitWidth
-                        setPdfFitWidth(next)
-                        emitAppearancePreview({ pdfFitWidth: next })
-                      }}
-                    >
-                      <MoveHorizontal size={13} />
-                      <span>适应宽度</span>
-                    </button>
-                  </div>
-                </>
-              )
-            })()}
+          {tab === 'appearance' && (
+            <AppearanceControls settings={{ ...settings, ...appearancePatch }} onChange={changeAppearance} />
+          )}
 
           {tab === 'general' && (
             <>

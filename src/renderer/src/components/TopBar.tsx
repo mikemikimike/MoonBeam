@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import {
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Crop,
   FolderOpen,
@@ -35,6 +37,9 @@ interface TopBarProps {
   zoomStep: number
   pdfFitWidth: boolean
   captureMode: boolean
+  shelfSidebarExpanded: boolean
+  onBackToBookshelf: () => void
+  onToggleShelfSidebar: () => void
   onToggleLeft: () => void
   onToggleRight: () => void
   onImport: () => void
@@ -65,6 +70,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   zoomStep,
   pdfFitWidth,
   captureMode,
+  shelfSidebarExpanded,
+  onBackToBookshelf,
+  onToggleShelfSidebar,
   onToggleLeft,
   onToggleRight,
   onImport,
@@ -80,6 +88,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCloseWindow
 }) => {
   const [pageInput, setPageInput] = useState(String(pdfPage))
+  const fullscreenLabel = isFullscreen ? '退出全屏' : '全屏'
 
   useEffect(() => {
     setPageInput(String(pdfPage))
@@ -99,19 +108,39 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="topbar">
       <div className="topbar-group">
-        <button
-          className={`icon-btn ${leftOpen ? 'active' : ''}`}
-          onClick={onToggleLeft}
-          title="目录与文档 (Ctrl+B)"
-        >
-          <PanelLeft size={16} />
-        </button>
-
-        <div className="topbar-title-wrap">
-          {!doc && <BrandLogo size={17} />}
-          <span className="topbar-title">{doc ? doc.title : 'MoonBeam'}</span>
-          {doc && <span className="format-pill">{doc.format}</span>}
-        </div>
+        {doc ? (
+          <>
+            <button className="icon-btn" onClick={onBackToBookshelf} title="返回书架" aria-label="返回书架">
+              <ChevronLeft size={17} />
+              <span>书架</span>
+            </button>
+            <button
+              className={`icon-btn ${leftOpen ? 'active' : ''}`}
+              onClick={onToggleLeft}
+              title="目录与文档 (Ctrl+B)"
+            >
+              <PanelLeft size={16} />
+            </button>
+            <div className="topbar-title-wrap">
+              <span className="topbar-title">{doc.title}</span>
+              <span className="format-pill">{doc.format}</span>
+            </div>
+          </>
+        ) : (
+          <button
+            className="shelf-brand"
+            type="button"
+            aria-controls="bookshelf-navigation"
+            aria-expanded={shelfSidebarExpanded}
+            aria-label={shelfSidebarExpanded ? 'MoonBeam，收起侧栏' : 'MoonBeam，展开侧栏'}
+            title={`${shelfSidebarExpanded ? '收起侧栏' : '展开侧栏'} (Ctrl+B)`}
+            onClick={onToggleShelfSidebar}
+          >
+            <BrandLogo size={23} />
+            <span>MoonBeam</span>
+            <ChevronRight className="shelf-brand-chevron" size={13} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {doc && (
@@ -163,6 +192,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               className={`icon-btn ${pdfFitWidth ? 'active' : ''}`}
               style={{ height: 24, padding: '0 7px', fontSize: 12 }}
               onClick={onTogglePdfFitWidth}
+              aria-pressed={pdfFitWidth}
               title="PDF 适应阅读区宽度"
             >
               <MoveHorizontal size={13} />
@@ -184,39 +214,50 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       )}
 
-      <div className="topbar-group">
-        <button className="icon-btn" onClick={onImport} title="导入文档 (Ctrl+O)">
-          <FolderOpen size={15} />
-          <span>导入</span>
-        </button>
+      <div className="topbar-group topbar-actions">
+        {doc && (
+          <>
+            <button className="icon-btn" onClick={onImport} title="导入文档 (Ctrl+O)">
+              <FolderOpen size={15} />
+              <span>导入</span>
+            </button>
+            <button
+              className="icon-btn"
+              onClick={onToggleTheme}
+              title={theme === 'light' ? '深色模式' : '浅色模式'}
+            >
+              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
+          </>
+        )}
 
-        <button
-          className="icon-btn"
-          onClick={onToggleTheme}
-          title={theme === 'light' ? '深色模式' : '浅色模式'}
-        >
-          {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-        </button>
+        {(doc || isFullscreen) && (
+          <button
+            className="icon-btn"
+            type="button"
+            onClick={onToggleFullscreen}
+            title={`${fullscreenLabel} (F11)`}
+            aria-label={fullscreenLabel}
+          >
+            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            {!doc && <span>{fullscreenLabel}</span>}
+          </button>
+        )}
 
-        <button
-          className="icon-btn"
-          onClick={onToggleFullscreen}
-          title="全屏阅读 (F11)"
-        >
-          {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-        </button>
-
-        <button
-          className={`icon-btn ${rightOpen ? 'active' : ''}`}
-          onClick={onToggleRight}
-          title="问答与笔记 (Ctrl+L)"
-        >
-          <PanelRight size={16} />
-        </button>
-
-        <button className="icon-btn" onClick={onOpenSettings} title="设置">
-          <Settings size={15} />
-        </button>
+        {doc && (
+          <>
+            <button
+              className={`icon-btn ${rightOpen ? 'active' : ''}`}
+              onClick={onToggleRight}
+              title="问答与笔记 (Ctrl+L)"
+            >
+              <PanelRight size={16} />
+            </button>
+            <button className="icon-btn" onClick={onOpenSettings} title="设置">
+              <Settings size={15} />
+            </button>
+          </>
+        )}
 
         {!isFullscreen && (
           <div className="window-controls">
@@ -229,7 +270,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Minus size={14} />
             </button>
             <button
-              className="window-ctrl-btn"
+              className="window-ctrl-btn maximize"
               onClick={onToggleMaximizeWindow}
               title={isMaximized ? '向下还原' : '最大化'}
               aria-label={isMaximized ? '向下还原' : '最大化'}

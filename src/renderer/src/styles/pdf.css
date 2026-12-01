@@ -1,3 +1,7 @@
+.pdf-reader-stage {
+  scrollbar-gutter: stable;
+}
+
 .pdf-stack {
   display: flex;
   flex-direction: column;

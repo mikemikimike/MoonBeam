@@ -1,19 +1,20 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import * as pdfjsLib from 'pdfjs-dist'
+import { TextLayer } from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type {
   DocChunkInput,
   DocumentAnchor,
   NoteRecord,
   PdfLayoutMode,
+  ReadingPosition,
   TocItem
 } from '../../../shared/types'
 import { extractSurroundingContext } from '../engine/docParser'
+import { getDocument } from '../engine/pdf'
+import { calculateReadingPercent, getRestoredScrollTop, getScrollReadingPercent } from '../engine/readingPercent'
+import { useScrollSave } from '../engine/useScrollSave'
 import type { PopoverSelectionPayload } from './SelectionPopover'
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 interface PdfReaderProps {
   docId: string
@@ -22,6 +23,8 @@ interface PdfReaderProps {
   layoutMode: PdfLayoutMode
   captureMode: boolean
   initialScrollPos: number
+  initialPdfPage: number
+  initialReadingPercent: number | null
   notes: NoteRecord[]
   jumpTarget: { anchor: DocumentAnchor; noteId?: string; nonce: number } | null
   pageJumpRequest: { page: number; nonce: number } | null
@@ -32,7 +35,7 @@ interface PdfReaderProps {
   onNoteClick: (noteId: string) => void
   onNoteHoverStart: (noteId: string, rect: DOMRect) => void
   onNoteHoverEnd: () => void
-  onScrollSave: (scrollPos: number) => void
+  onScrollSave: (position: ReadingPosition) => void
 }
 
 interface PageMeta {
@@ -113,7 +116,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
     if (forceVisible) setIsVisible(true)
   }, [forceVisible])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     registerShellRef(meta.pageNumber, shellRef.current)
     return () => registerShellRef(meta.pageNumber, null)
   }, [meta.pageNumber, registerShellRef])
@@ -139,7 +142,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
     if (!isVisible) return
     let cancelled = false
     let renderTask: ReturnType<PDFPageProxy['render']> | null = null
-    let textLayerInstance: pdfjsLib.TextLayer | null = null
+    let textLayerInstance: TextLayer | null = null
 
     ;(async () => {
       try {
@@ -171,7 +174,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
         const textContent = await page.getTextContent()
         if (cancelled) return
 
-        textLayerInstance = new pdfjsLib.TextLayer({
+        textLayerInstance = new TextLayer({
           textContentSource: textContent,
           container: textLayerEl,
           viewport
@@ -450,6 +453,8 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
   layoutMode,
   captureMode,
   initialScrollPos,
+  initialPdfPage,
+  initialReadingPercent,
   notes,
   jumpTarget,
   pageJumpRequest,
@@ -465,9 +470,11 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
   const stageRef = useRef<HTMLDivElement>(null)
   const pageShellsRef = useRef<Map<number, HTMLDivElement>>(new Map())
   const chunksRef = useRef<DocChunkInput[]>([])
-  const scrollTimerRef = useRef<number | null>(null)
+  const saveScroll = useScrollSave(onScrollSave)
   const scrollRatioRef = useRef(0)
-  const currentVisiblePageRef = useRef(1)
+  const currentPageRef = useRef(initialPdfPage)
+  const previousLayoutRef = useRef(layoutMode)
+  const restoredRef = useRef(false)
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
   const [pagesMeta, setPagesMeta] = useState<PageMeta[]>([])
@@ -483,50 +490,53 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
     else pageShellsRef.current.delete(pageNumber)
   }, [])
 
-  // Measure reader stage inner width for PDF fit-width mode
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const updateWidth = (): void => {
-      // Subtract horizontal padding (24px * 2) + small buffer for scrollbar
-      setStageInnerWidth(Math.max(320, el.clientWidth - 56))
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const measureWidth = (): void => {
+      const { paddingLeft, paddingRight } = getComputedStyle(stage)
+      setStageInnerWidth(stage.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight))
     }
-    updateWidth()
-    const observer = new ResizeObserver(updateWidth)
-    observer.observe(el)
+    measureWidth()
+    const observer = new ResizeObserver(measureWidth)
+    observer.observe(stage)
     return () => observer.disconnect()
   }, [])
 
-  const refPageWidth =
-    layoutMode === 'paged'
-      ? (pagesMeta[activePagedNumber - 1]?.width ?? pagesMeta[0]?.width ?? 0)
-      : (pagesMeta[currentVisiblePageRef.current - 1]?.width ?? pagesMeta[0]?.width ?? 0)
-
-  const effectiveZoom = useMemo(() => {
-    if (fitWidth && stageInnerWidth > 0 && refPageWidth > 0) {
-      return Number(Math.min(2.4, Math.max(0.6, stageInnerWidth / refPageWidth)).toFixed(3))
-    }
-    return zoom
-  }, [fitWidth, stageInnerWidth, refPageWidth, zoom])
+  // Size the continuous view to its widest page so scrolling cannot change the zoom.
+  const widestPage = useMemo(() => pagesMeta.reduce((width, page) => Math.max(width, page.width), 0), [pagesMeta])
+  const referenceWidth = layoutMode === 'paged' ? pagesMeta[activePagedNumber - 1]?.width ?? 0 : widestPage
+  const effectiveZoom = fitWidth && stageInnerWidth > 0 && referenceWidth > 0
+    ? Math.min(2.4, stageInnerWidth / referenceWidth)
+    : zoom
 
   useEffect(() => {
     onFitZoomChange?.(effectiveZoom)
   }, [effectiveZoom, onFitZoomChange])
 
-  // Preserve scroll position proportionally when zoom or fit-width recalculates
   useLayoutEffect(() => {
-    if (layoutMode !== 'scroll' || loading || loadError) return
     const stage = stageRef.current
-    const ratio = scrollRatioRef.current
-    if (!stage || ratio <= 0) return
-    const rafId = requestAnimationFrame(() => {
-      const maxScroll = stage.scrollHeight - stage.clientHeight
-      if (maxScroll > 0) {
-        stage.scrollTop = Math.round(ratio * maxScroll)
+    if (!stage || loading || loadError || !restoredRef.current) return
+    if (previousLayoutRef.current !== layoutMode) {
+      previousLayoutRef.current = layoutMode
+      const page = currentPageRef.current
+      if (layoutMode === 'paged') {
+        setActivePagedNumber(page)
+        stage.scrollTo({ top: 0, behavior: 'instant' })
+        saveScroll({ scrollPos: 0, pdfPage: page, readingPercent: calculateReadingPercent(page, pagesMeta.length) })
+      } else {
+        const top = getPageScrollTop(stage, page)
+        stage.scrollTo({ top, behavior: 'instant' })
+        const maxScroll = stage.scrollHeight - stage.clientHeight
+        scrollRatioRef.current = maxScroll > 0 ? stage.scrollTop / maxScroll : 0
       }
-    })
-    return () => cancelAnimationFrame(rafId)
-  }, [effectiveZoom, layoutMode, loading, loadError])
+      return
+    }
+    if (layoutMode === 'scroll') {
+      const maxScroll = stage.scrollHeight - stage.clientHeight
+      stage.scrollTo({ top: Math.round(scrollRatioRef.current * maxScroll), behavior: 'instant' })
+    }
+  }, [effectiveZoom, layoutMode, loading, loadError, pagesMeta.length, saveScroll])
 
   // Track Alt key state for Alt+Drag marquee hint
   useEffect(() => {
@@ -547,38 +557,10 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
     }
   }, [])
 
-  // Keyboard page turning when PDF is in 'paged' mode
-  useEffect(() => {
-    if (layoutMode !== 'paged' || pagesMeta.length === 0) return
-    const onKeyDown = (e: KeyboardEvent): void => {
-      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return
-      if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault()
-        setActivePagedNumber((p) => {
-          const next = Math.max(1, p - 1)
-          onCurrentPageChange(next)
-          if (stageRef.current) stageRef.current.scrollTop = 0
-          return next
-        })
-      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        e.preventDefault()
-        setActivePagedNumber((p) => {
-          const next = Math.min(pagesMeta.length, p + 1)
-          onCurrentPageChange(next)
-          if (stageRef.current) stageRef.current.scrollTop = 0
-          return next
-        })
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [layoutMode, pagesMeta.length, onCurrentPageChange])
-
   // Load PDF document, outline & background text chunks
   useEffect(() => {
     let cancelled = false
-    let loadedPdf: PDFDocumentProxy | null = null
+    let task: ReturnType<typeof getDocument> | undefined
     setLoading(true)
     setLoadError(null)
     setPagesMeta([])
@@ -590,12 +572,9 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
         const bytes = await window.api.readDocumentBytes(docId)
         if (cancelled) return
 
-        const task = pdfjsLib.getDocument({ data: bytes })
-        loadedPdf = await task.promise
-        if (cancelled) {
-          await loadedPdf.destroy()
-          return
-        }
+        task = getDocument({ data: bytes })
+        const loadedPdf = await task.promise
+        if (cancelled) return
 
         const total = loadedPdf.numPages
         const metas: PageMeta[] = []
@@ -621,10 +600,10 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
                 try {
                   const destArray =
                     typeof item.dest === 'string'
-                      ? await loadedPdf!.getDestination(item.dest)
+                      ? await loadedPdf.getDestination(item.dest)
                       : item.dest
                   if (Array.isArray(destArray) && destArray[0]) {
-                    const pageIdx = await loadedPdf!.getPageIndex(destArray[0])
+                    const pageIdx = await loadedPdf.getPageIndex(destArray[0])
                     pageNumber = pageIdx + 1
                   }
                 } catch {
@@ -653,16 +632,15 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
           }
         }
 
+        if (cancelled) return
+        const startPage = Math.min(total, Math.max(1, initialPdfPage))
+        currentPageRef.current = startPage
+        setActivePagedNumber(startPage)
+        onCurrentPageChange(startPage)
         setPdfDoc(loadedPdf)
         setPagesMeta(metas)
         setLoading(false)
         onParsed(toc, [], total)
-
-        requestAnimationFrame(() => {
-          if (stageRef.current && initialScrollPos > 0) {
-            stageRef.current.scrollTop = initialScrollPos
-          }
-        })
 
         // Background page-by-page text extraction for FTS5 search & AI outline
         const extractedChunks: DocChunkInput[] = []
@@ -702,19 +680,47 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
 
     return () => {
       cancelled = true
-      if (loadedPdf) {
-        void loadedPdf.destroy()
-      }
+      void task?.destroy().catch(() => undefined)
     }
   }, [docId])
 
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage || !pagesMeta.length || restoredRef.current) return
+    restoredRef.current = true
+    previousLayoutRef.current = layoutMode
+    if (layoutMode === 'scroll') {
+      const top = getRestoredScrollTop(stage, initialScrollPos, initialReadingPercent)
+      stage.scrollTo({ top, behavior: 'instant' })
+      const savedPage = currentPageRef.current
+      if (savedPage > 1 && findCurrentVisiblePage(stage) !== savedPage) {
+        stage.scrollTo({ top: getPageScrollTop(stage, savedPage), behavior: 'instant' })
+      }
+      const maxScroll = stage.scrollHeight - stage.clientHeight
+      scrollRatioRef.current = maxScroll > 0 ? stage.scrollTop / maxScroll : 0
+    }
+    if (initialReadingPercent === null || (layoutMode === 'scroll' && stage.scrollTop !== initialScrollPos)) {
+      const readingPercent = layoutMode === 'paged'
+        ? calculateReadingPercent(activePagedNumber, pagesMeta.length)
+        : getScrollReadingPercent(stage)
+      saveScroll({ scrollPos: stage.scrollTop, pdfPage: currentPageRef.current, readingPercent }, true)
+    }
+  }, [activePagedNumber, initialPdfPage, initialReadingPercent, initialScrollPos, layoutMode, pagesMeta.length, saveScroll])
+
   const goToPage = useCallback(
     (pageNum: number) => {
-      const clamped = Math.min(Math.max(1, pageNum), Math.max(1, pagesMeta.length))
+      if (!pagesMeta.length) return
+      const clamped = Math.min(Math.max(1, pageNum), pagesMeta.length)
       if (layoutMode === 'paged') {
+        currentPageRef.current = clamped
         setActivePagedNumber(clamped)
         onCurrentPageChange(clamped)
-        if (stageRef.current) stageRef.current.scrollTop = 0
+        stageRef.current?.scrollTo({ top: 0, behavior: 'instant' })
+        saveScroll({
+          scrollPos: 0,
+          pdfPage: clamped,
+          readingPercent: calculateReadingPercent(clamped, pagesMeta.length)
+        }, true)
         return
       }
       const shell = pageShellsRef.current.get(clamped)
@@ -722,31 +728,57 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
         shell.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
     },
-    [layoutMode, onCurrentPageChange, pagesMeta.length]
+    [layoutMode, onCurrentPageChange, pagesMeta.length, saveScroll]
   )
 
-  // Handle jump-to-note anchor
   useEffect(() => {
-    if (!jumpTarget || jumpTarget.anchor.kind !== 'pdf') return
-    goToPage(jumpTarget.anchor.pageNumber)
+    if (layoutMode !== 'paged' || pagesMeta.length === 0) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]')) return
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault()
+        goToPage(activePagedNumber - 1)
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault()
+        goToPage(activePagedNumber + 1)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activePagedNumber, goToPage, layoutMode, pagesMeta.length])
+
+  const goToPageRef = useRef(goToPage)
+  useLayoutEffect(() => {
+    goToPageRef.current = goToPage
+  }, [goToPage])
+  const pagesReady = pagesMeta.length > 0
+
+  // Jump requests survive loading but must not replay when the layout changes.
+  useEffect(() => {
+    if (!pagesReady || !jumpTarget || jumpTarget.anchor.kind !== 'pdf') return
+    goToPageRef.current(jumpTarget.anchor.pageNumber)
     if (jumpTarget.noteId) {
       setFlashNoteId(jumpTarget.noteId)
       const timer = window.setTimeout(() => setFlashNoteId(null), 1800)
       return () => window.clearTimeout(timer)
     }
     return undefined
-  }, [jumpTarget, goToPage])
+  }, [jumpTarget, pagesReady])
 
-  // Handle TopBar / TOC page jump
   useEffect(() => {
-    if (!pageJumpRequest) return
-    goToPage(pageJumpRequest.page)
-  }, [pageJumpRequest, goToPage])
+    if (pagesReady && pageJumpRequest) goToPageRef.current(pageJumpRequest.page)
+  }, [pageJumpRequest, pagesReady])
 
-  const updateCurrentVisiblePage = (): void => {
-    if (layoutMode === 'paged') return
-    const stage = stageRef.current
-    if (!stage) return
+  const getPageScrollTop = (stage: HTMLDivElement, page: number): number => {
+    if (page === 1) return 0
+    const shell = pageShellsRef.current.get(page)
+    if (!shell) return 0
+    return shell.offsetTop - Math.max(0, stage.clientHeight * 0.35 - shell.offsetHeight * 0.5)
+  }
+
+  const findCurrentVisiblePage = (stage: HTMLDivElement): number => {
+    if (stage.scrollTop === 0) return 1
     const stageRect = stage.getBoundingClientRect()
     const centerY = stageRect.top + stageRect.height * 0.35
 
@@ -760,31 +792,30 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
         bestPage = pageNum
       }
     }
-    onCurrentPageChange(bestPage)
-    currentVisiblePageRef.current = bestPage
+    return bestPage
   }
 
   const handleScroll = (): void => {
-    updateCurrentVisiblePage()
     const stage = stageRef.current
-    if (!stage) return
-    const maxScroll = stage.scrollHeight - stage.clientHeight
-    if (maxScroll > 0) {
-      scrollRatioRef.current = Math.min(1, Math.max(0, stage.scrollTop / maxScroll))
-    } else {
-      scrollRatioRef.current = 0
+    if (stage && layoutMode === 'scroll' && !loading && !loadError) {
+      const page = findCurrentVisiblePage(stage)
+      const maxScroll = stage.scrollHeight - stage.clientHeight
+      if (maxScroll > 0) scrollRatioRef.current = stage.scrollTop / maxScroll
+      currentPageRef.current = page
+      setActivePagedNumber(page)
+      onCurrentPageChange(page)
+      saveScroll({
+        scrollPos: stage.scrollTop,
+        pdfPage: page,
+        readingPercent: getScrollReadingPercent(stage)
+      })
     }
-    if (scrollTimerRef.current) window.clearTimeout(scrollTimerRef.current)
-    const top = stage.scrollTop
-    scrollTimerRef.current = window.setTimeout(() => {
-      onScrollSave(top)
-    }, 450)
   }
 
   const pagedMeta = pagesMeta[activePagedNumber - 1]
 
   return (
-    <div ref={stageRef} className="reader-stage" onScroll={handleScroll}>
+    <div ref={stageRef} className="reader-stage pdf-reader-stage" onScroll={handleScroll}>
       {(captureMode || altHeld) && (
         <div className="pdf-capture-hint">
           拖拽框选区域以识别或翻译公式与图表（Esc 取消）

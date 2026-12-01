@@ -67,8 +67,18 @@ export interface DocumentRecord {
   fileHash: string
   outlineMd: string | null
   lastScrollPos: number
+  lastPdfPage: number
+  readingPercent: number | null
+  isFavorite: boolean
+  coverId: string | null
   createdAt: number
   updatedAt: number
+}
+
+export interface ReadingPosition {
+  scrollPos: number
+  pdfPage?: number
+  readingPercent: number
 }
 
 export interface DocChunk {
@@ -259,9 +269,13 @@ export interface BanduApi {
   importPaths: (paths: string[]) => Promise<ImportResult>
   importSampleDocument: () => Promise<DocumentRecord>
   readDocumentBytes: (docId: string) => Promise<Uint8Array>
+  readDocumentCover: (docId: string, coverId: string) => Promise<string | null>
+  chooseDocumentCover: (docId: string) => Promise<string | null>
+  resetDocumentCover: (docId: string) => Promise<void>
+  setDocumentFavorite: (docId: string, isFavorite: boolean) => Promise<void>
   saveDocChunks: (docId: string, chunks: DocChunkInput[]) => Promise<void>
   searchDocChunks: (docId: string, query: string, limit?: number) => Promise<DocChunk[]>
-  updateScrollPos: (docId: string, scrollPos: number) => Promise<void>
+  updateScrollPos: (docId: string, scrollPos: number, pdfPage?: number, readingPercent?: number) => Promise<void>
   updateOutline: (docId: string, outlineMd: string) => Promise<void>
   deleteDocument: (docId: string) => Promise<void>
 

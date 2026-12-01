@@ -1,0 +1,385 @@
+import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { ArrowRight, BookOpen, Clock, FileText, Heart, ImagePlus, LibraryBig, MoreHorizontal, RotateCcw, Settings } from 'lucide-react'
+import type { DocumentRecord } from '../../../shared/types'
+import type { AppearanceSettings } from './AppearanceControls'
+import { getPdfCover } from '../engine/bookCover'
+import { BookshelfControls, formatLabels } from './BookshelfControls'
+import type { BookshelfFilters } from './BookshelfControls'
+import '../styles/bookshelf.css'
+
+const shelfViews = [
+  { id: 'all', label: '全部文档', icon: BookOpen },
+  { id: 'reading', label: '阅读中', icon: Clock },
+  { id: 'favorites', label: '收藏', icon: Heart }
+] as const
+
+export type BookshelfView = (typeof shelfViews)[number]['id']
+
+const titleOrder = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+
+const sortDocuments = {
+  recent: (first: DocumentRecord, second: DocumentRecord) =>
+    second.updatedAt - first.updatedAt || second.createdAt - first.createdAt,
+  added: (first: DocumentRecord, second: DocumentRecord) => second.createdAt - first.createdAt,
+  title: (first: DocumentRecord, second: DocumentRecord) => titleOrder.compare(first.title, second.title)
+}
+
+function hasReadingPosition(doc: DocumentRecord): boolean {
+  return doc.lastScrollPos > 0 || doc.lastPdfPage > 1
+}
+
+function isReading(doc: DocumentRecord): boolean {
+  return doc.readingPercent !== 100 && ((doc.readingPercent ?? 0) > 0 || hasReadingPosition(doc))
+}
+
+function getShelfReadingPercent(doc: DocumentRecord): number | null {
+  return doc.readingPercent ?? (hasReadingPosition(doc) ? null : 0)
+}
+
+function ReadingPercent({ percent }: { percent: number | null }) {
+  return (
+    <span className="shelf-reading-percent" title={percent === null ? '打开文档后计算阅读进度' : '阅读进度'}>
+      {percent === null ? '—' : `${percent}%`}
+    </span>
+  )
+}
+
+function BookCover({ doc }: { doc: DocumentRecord }) {
+  const { id, title, format, coverId } = doc
+  const element = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [image, setImage] = useState<{ coverId: string | null; src: string; custom: boolean } | null>(null)
+
+  useEffect(() => {
+    if (visible || !element.current || (!coverId && format !== 'pdf')) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return
+      setVisible(true)
+      observer.disconnect()
+    })
+    observer.observe(element.current)
+    return () => observer.disconnect()
+  }, [coverId, format, visible])
+
+  useEffect(() => {
+    if (!visible) return
+    const controller = new AbortController()
+    const { signal } = controller
+
+    void (async () => {
+      const custom = coverId ? await window.api.readDocumentCover(id, coverId).catch(() => null) : null
+      signal.throwIfAborted()
+      const src = custom ?? (format === 'pdf' ? await getPdfCover(id, signal) : null)
+      if (!signal.aborted) setImage(src ? { coverId, src, custom: Boolean(custom) } : null)
+    })().catch(() => undefined)
+
+    return () => controller.abort()
+  }, [coverId, format, id, visible])
+
+  const current = image?.coverId === coverId ? image : null
+  const coverClass = current ? (current.custom ? 'is-custom' : 'is-pdf') : 'is-placeholder'
+  return (
+    <span className={`book-cover ${coverClass}`} data-format={format} ref={element} aria-hidden="true">
+      {current ? <img src={current.src} alt="" /> : (
+        <>
+          <span className="book-cover-title">{title}</span>
+          {(format === 'docx' || format === 'pdf') && <FileText className="book-cover-mark" strokeWidth={1.35} />}
+        </>
+      )}
+    </span>
+  )
+}
+
+interface BookCardProps {
+  doc: DocumentRecord
+  onOpen: (doc: DocumentRecord) => void
+  onCoverChange: (docId: string, coverId: string | null) => void
+  onFavoriteChange: (docId: string, isFavorite: boolean) => void
+  onNotice: (message: string) => void
+}
+
+function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: BookCardProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const changing = useRef(false)
+  const actions = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const dismiss = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !actions.current?.contains(event.target)) setMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', dismiss)
+    return () => window.removeEventListener('pointerdown', dismiss)
+  }, [menuOpen])
+
+  const closeMenu = (): void => {
+    trigger.current?.focus()
+    setMenuOpen(false)
+  }
+
+  const changeCover = async (reset: boolean): Promise<void> => {
+    closeMenu()
+    if (changing.current) return
+    changing.current = true
+    try {
+      if (reset) {
+        await window.api.resetDocumentCover(doc.id)
+        onCoverChange(doc.id, null)
+        onNotice('已恢复默认封面')
+      } else {
+        const id = await window.api.chooseDocumentCover(doc.id)
+        if (id) {
+          onCoverChange(doc.id, id)
+          onNotice('已更新封面')
+        }
+      }
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message.split('Error: ').at(-1) || '无法更新封面' : '无法更新封面')
+    } finally {
+      changing.current = false
+    }
+  }
+
+  const toggleFavorite = async (): Promise<void> => {
+    closeMenu()
+    if (changing.current) return
+    changing.current = true
+    const isFavorite = !doc.isFavorite
+    try {
+      await window.api.setDocumentFavorite(doc.id, isFavorite)
+      onFavoriteChange(doc.id, isFavorite)
+      onNotice(isFavorite ? '已添加到收藏' : '已取消收藏')
+    } catch {
+      onNotice('无法更新收藏')
+    } finally {
+      changing.current = false
+    }
+  }
+
+  return (
+    <article className="book-card">
+      <button className="book-card-open" type="button" onClick={() => onOpen(doc)} title={doc.title}>
+        <BookCover doc={doc} />
+        <span className="book-card-details">
+          <span className="book-card-title shelf-book-name">{doc.title}</span>
+          <span className="book-card-format">{formatLabels[doc.format]}</span>
+          <span className="book-card-progress">已阅读 <ReadingPercent percent={getShelfReadingPercent(doc)} /></span>
+        </span>
+      </button>
+      <div
+        className="book-card-actions"
+        ref={actions}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && menuOpen) {
+            event.stopPropagation()
+            closeMenu()
+          }
+        }}
+      >
+        <button
+          className="book-actions-trigger"
+          type="button"
+          ref={trigger}
+          aria-label={`《${doc.title}》的更多选项`}
+          aria-expanded={menuOpen}
+          title="更多选项"
+          onClick={() => setMenuOpen(!menuOpen)}
+        >
+          <MoreHorizontal size={17} />
+        </button>
+        {menuOpen && (
+          <div className="book-actions-panel">
+            <button type="button" onClick={() => void toggleFavorite()}>
+              <Heart size={16} fill={doc.isFavorite ? 'currentColor' : 'none'} aria-hidden="true" />
+              {doc.isFavorite ? '取消收藏' : '收藏'}
+            </button>
+            <button type="button" onClick={() => void changeCover(false)}><ImagePlus size={16} /> 更换封面</button>
+            {doc.coverId && (
+              <button type="button" onClick={() => void changeCover(true)}><RotateCcw size={15} /> 恢复默认封面</button>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+interface BookshelfProps extends Omit<BookCardProps, 'doc'> {
+  docs: DocumentRecord[]
+  loading: boolean
+  view: BookshelfView
+  sidebarExpanded: boolean
+  filters: BookshelfFilters
+  appearanceSettings: AppearanceSettings
+  onViewChange: (view: BookshelfView) => void
+  onFiltersChange: (filters: BookshelfFilters) => void
+  onAppearanceChange: (patch: Partial<AppearanceSettings>) => void
+  onOpenSettings: () => void
+  onImport: () => void
+  onOpenSample: () => void
+}
+
+function ContinueReadingCard({ doc, onOpen }: Pick<BookCardProps, 'doc' | 'onOpen'>) {
+  const percent = getShelfReadingPercent(doc)
+  return (
+    <button
+      type="button"
+      className="shelf-continue"
+      aria-label={`继续阅读《${doc.title}》`}
+      aria-describedby="shelf-continue-meta"
+      onClick={() => onOpen(doc)}
+    >
+      <BookCover doc={doc} />
+      <span className="shelf-continue-copy">
+        <span className="shelf-continue-label">继续阅读</span>
+        <span className="shelf-continue-title shelf-book-name" title={doc.title}>{doc.title}</span>
+        <span className="shelf-continue-meta" id="shelf-continue-meta">
+          {formatLabels[doc.format]}
+          <span aria-hidden="true">·</span>
+          <span>已阅读 <ReadingPercent percent={percent} /></span>
+        </span>
+        <span
+          className="shelf-continue-progress"
+          style={{ '--shelf-progress': (percent ?? 0) / 100 } as CSSProperties}
+          aria-hidden="true"
+        />
+      </span>
+      <span className="shelf-continue-action" aria-hidden="true">
+        <span>继续阅读</span>
+        <ArrowRight size={23} strokeWidth={1.8} />
+      </span>
+    </button>
+  )
+}
+
+export function Bookshelf({
+  docs,
+  loading,
+  view,
+  sidebarExpanded,
+  filters,
+  appearanceSettings,
+  onViewChange,
+  onFiltersChange,
+  onAppearanceChange,
+  onOpenSettings,
+  onImport,
+  onOpenSample,
+  onOpen,
+  onCoverChange,
+  onFavoriteChange,
+  onNotice
+}: BookshelfProps) {
+  const [query, setQuery] = useState('')
+  const content = useRef<HTMLDivElement>(null)
+  const titleQuery = query.trim().toLowerCase()
+  const visibleDocs = docs.filter((doc) => (
+    (filters.format === 'all' || doc.format === filters.format) &&
+    (view === 'all' || (view === 'reading' ? isReading(doc) : doc.isFavorite))
+  ))
+  const recent = view === 'all' && !titleQuery
+    ? visibleDocs.filter(isReading).sort(sortDocuments.recent)[0]
+    : undefined
+  const matches = visibleDocs.filter((doc) => doc.title.toLowerCase().includes(titleQuery)).sort(sortDocuments[filters.sort])
+  const viewTitle = shelfViews.find((item) => item.id === view)?.label
+  const emptyMessage = titleQuery || filters.format !== 'all'
+    ? '没有找到匹配的文档'
+    : view === 'reading' ? '暂无阅读中的文档' : '暂无收藏文档'
+
+  const changeView = (nextView: BookshelfView): void => {
+    if (nextView === view) return
+    setQuery('')
+    content.current?.scrollTo({ top: 0, behavior: 'instant' })
+    onViewChange(nextView)
+  }
+
+  return (
+    <main
+      className={`bookshelf${sidebarExpanded ? ' is-sidebar-expanded' : ''}`}
+      aria-labelledby="bookshelf-title"
+      aria-busy={loading}
+    >
+      <aside className="shelf-sidebar" id="bookshelf-navigation">
+        <nav className="shelf-nav" aria-label="书架视图">
+          {shelfViews.map(({ id, label, icon: Icon }) => (
+            <button
+              className="shelf-nav-item"
+              type="button"
+              key={id}
+              aria-label={label}
+              aria-current={view === id ? 'page' : undefined}
+              title={!sidebarExpanded ? label : undefined}
+              onClick={() => changeView(id)}
+            >
+              <span className="shelf-nav-icon"><Icon aria-hidden="true" strokeWidth={1.8} /></span>
+              <span className="shelf-nav-label">{label}</span>
+            </button>
+          ))}
+        </nav>
+        <button
+          className="shelf-nav-item"
+          type="button"
+          aria-label="设置"
+          title={!sidebarExpanded ? '设置' : undefined}
+          onClick={onOpenSettings}
+        >
+          <span className="shelf-nav-icon"><Settings aria-hidden="true" strokeWidth={1.8} /></span>
+          <span className="shelf-nav-label">设置</span>
+        </button>
+      </aside>
+
+      <div className="bookshelf-content" ref={content}>
+        <div className="bookshelf-heading">
+          <h1 id="bookshelf-title" tabIndex={-1}>书架</h1>
+          <BookshelfControls
+            query={query}
+            filters={filters}
+            appearanceSettings={appearanceSettings}
+            onQueryChange={setQuery}
+            onFiltersChange={onFiltersChange}
+            onAppearanceChange={onAppearanceChange}
+            onImport={onImport}
+          />
+        </div>
+
+        {loading ? <p className="shelf-status" role="status">正在加载书架…</p> : docs.length === 0 ? (
+          <section className="shelf-empty" aria-labelledby="shelf-empty-title">
+            <div className="shelf-empty-icon" aria-hidden="true"><LibraryBig size={32} strokeWidth={1.4} /></div>
+            <h2 id="shelf-empty-title">书架还是空的</h2>
+            <p>拖入 PDF、Markdown、Word 或 TXT 文件，或从本地导入。</p>
+            <button className="shelf-action shelf-secondary" type="button" onClick={onOpenSample}>阅读示例</button>
+          </section>
+        ) : (
+          <>
+            {recent && <ContinueReadingCard key={recent.id} doc={recent} onOpen={onOpen} />}
+
+            <section className="shelf-library" aria-labelledby="shelf-library-title">
+              <div className="shelf-library-heading">
+                <h2 id="shelf-library-title">{viewTitle}</h2>
+              </div>
+              {matches.length ? (
+                <div className="book-grid" key={view}>
+                  {matches.map((doc) => (
+                    <BookCard
+                      key={doc.id}
+                      doc={doc}
+                      onOpen={onOpen}
+                      onCoverChange={onCoverChange}
+                      onFavoriteChange={onFavoriteChange}
+                      onNotice={onNotice}
+                    />
+                  ))}
+                </div>
+              ) : <p className="shelf-status" role="status" key={view}>{emptyMessage}</p>}
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  )
+}

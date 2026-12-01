@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron'
+import type { OpenDialogOptions } from 'electron'
 import type {
   AddChatMessageInput,
   AppSettingsUpdate,
@@ -22,6 +23,9 @@ import { SAMPLE_DOCUMENT_CONTENT, SAMPLE_DOCUMENT_TITLE } from './sampleDoc'
 import type { SettingsStore } from './settings'
 
 const SUPPORTED_EXTENSIONS = new Set(['.pdf', '.md', '.markdown', '.docx', '.txt'])
+const MAX_COVER_FILE_BYTES = 20 * 1024 * 1024
+const MAX_COVER_WIDTH = 540
+const MAX_COVER_HEIGHT = 800
 
 function extToFormat(ext: string): DocFormat | null {
   switch (ext.toLowerCase()) {
@@ -191,6 +195,51 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): void {
     return new Uint8Array(fs.readFileSync(absPath))
   })
 
+  ipcMain.handle('doc:read-cover', (_e, docId: string, coverId: string) => {
+    const png = db.readDocumentCover(docId, coverId)
+    return png ? `data:image/png;base64,${Buffer.from(png).toString('base64')}` : null
+  })
+
+  ipcMain.handle('doc:choose-cover', async (_e, docId: string) => {
+    if (!db.getDocument(docId)) throw new Error('未找到文档')
+    const options: OpenDialogOptions = {
+      title: '选择封面图片',
+      properties: ['openFile'],
+      filters: [{ name: '封面图片（PNG、JPEG）', extensions: ['png', 'jpg', 'jpeg'] }]
+    }
+    const win = getMainWindow()
+    const { canceled, filePaths } = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (canceled || !filePaths[0]) return null
+
+    const file = await fs.promises.open(filePaths[0], 'r')
+    try {
+      const { size } = await file.stat()
+      if (size > MAX_COVER_FILE_BYTES) throw new Error('封面图片不能超过 20 MB')
+      const bytes = Buffer.alloc(size)
+      const { bytesRead } = await file.read(bytes, 0, size, 0)
+      const image = nativeImage.createFromBuffer(bytes.subarray(0, bytesRead))
+      if (image.isEmpty()) throw new Error('无法读取图片，请选择有效的 PNG 或 JPEG 文件')
+      const { width, height } = image.getSize()
+      const scale = Math.min(1, MAX_COVER_WIDTH / width, MAX_COVER_HEIGHT / height)
+      const cover = scale === 1 ? image : image.resize({
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale)),
+        quality: 'best'
+      })
+      return db.setDocumentCover(docId, cover.toPNG())
+    } finally {
+      await file.close()
+    }
+  })
+
+  ipcMain.handle('doc:reset-cover', (_e, docId: string) => db.resetDocumentCover(docId))
+
+  ipcMain.handle('doc:set-favorite', (_e, docId: string, isFavorite: boolean) => {
+    db.setDocumentFavorite(docId, isFavorite)
+  })
+
   ipcMain.handle('doc:save-chunks', (_e, docId: string, chunks: DocChunkInput[]) => {
     db.replaceChunks(docId, chunks)
   })
@@ -199,9 +248,12 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): void {
     return db.searchChunks(docId, query, limit ?? 3)
   })
 
-  ipcMain.handle('doc:update-scroll', (_e, docId: string, scrollPos: number) => {
-    db.updateScrollPos(docId, scrollPos)
-  })
+  ipcMain.handle(
+    'doc:update-scroll',
+    (_e, docId: string, scrollPos: number, pdfPage?: number, readingPercent?: number) => {
+      db.updateScrollPos(docId, scrollPos, pdfPage, readingPercent)
+    }
+  )
 
   ipcMain.handle('doc:update-outline', (_e, docId: string, outlineMd: string) => {
     db.updateOutline(docId, outlineMd)

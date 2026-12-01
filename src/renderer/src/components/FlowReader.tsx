@@ -1,7 +1,16 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DocChunkInput, DocFormat, DocumentAnchor, NoteRecord, TocItem } from '../../../shared/types'
+import type {
+  DocChunkInput,
+  DocFormat,
+  DocumentAnchor,
+  NoteRecord,
+  ReadingPosition,
+  TocItem
+} from '../../../shared/types'
 import { applyFlowHighlights, buildFlowAnchor, jumpToFlowAnchor } from '../engine/anchorUtils'
 import { extractSurroundingContext, parseFlowDocument } from '../engine/docParser'
+import { getRestoredScrollTop, getScrollReadingPercent } from '../engine/readingPercent'
+import { useScrollSave } from '../engine/useScrollSave'
 import type { PopoverSelectionPayload } from './SelectionPopover'
 
 interface FlowReaderProps {
@@ -14,6 +23,7 @@ interface FlowReaderProps {
   readerFontFamily: string
   captureMode: boolean
   initialScrollPos: number
+  initialReadingPercent: number | null
   notes: NoteRecord[]
   jumpTarget: { anchor: DocumentAnchor; noteId?: string; nonce: number } | null
   tocJumpTarget: { headingId: string; nonce: number } | null
@@ -22,7 +32,7 @@ interface FlowReaderProps {
   onNoteClick: (noteId: string) => void
   onNoteHoverStart: (noteId: string, rect: DOMRect) => void
   onNoteHoverEnd: () => void
-  onScrollSave: (scrollPos: number) => void
+  onScrollSave: (position: ReadingPosition) => void
 }
 
 interface MarqueeBox {
@@ -42,6 +52,7 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   readerFontFamily,
   captureMode,
   initialScrollPos,
+  initialReadingPercent,
   notes,
   jumpTarget,
   tocJumpTarget,
@@ -62,7 +73,7 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [altHeld, setAltHeld] = useState(false)
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null)
-  const scrollTimerRef = useRef<number | null>(null)
+  const saveScroll = useScrollSave(onScrollSave)
   const scrollRatioRef = useRef(0)
   const hasRestoredInitialScrollRef = useRef(false)
 
@@ -106,18 +117,6 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
         setHtml(parsed.html)
         onParsed(parsed.toc, parsed.chunks)
         setLoading(false)
-
-        requestAnimationFrame(() => {
-          const stage = stageRef.current
-          if (stage && initialScrollPos > 0) {
-            stage.scrollTop = initialScrollPos
-            const maxScroll = stage.scrollHeight - stage.clientHeight
-            if (maxScroll > 0) {
-              scrollRatioRef.current = Math.min(1, Math.max(0, stage.scrollTop / maxScroll))
-            }
-          }
-          hasRestoredInitialScrollRef.current = true
-        })
       } catch (err) {
         if (!cancelled) {
           setLoadError(err instanceof Error ? err.message : String(err))
@@ -134,9 +133,18 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   // Write rendered HTML imperatively so React re-renders never wipe injected <mark> highlights
   useLayoutEffect(() => {
     const el = proseRef.current
-    if (!el || loading || loadError) return
+    const stage = stageRef.current
+    if (!el || !stage || loading || loadError) return
     el.innerHTML = html
-  }, [html, loading, loadError])
+    const top = getRestoredScrollTop(stage, initialScrollPos, initialReadingPercent)
+    stage.scrollTo({ top, behavior: 'instant' })
+    hasRestoredInitialScrollRef.current = true
+    const maxScroll = stage.scrollHeight - stage.clientHeight
+    scrollRatioRef.current = maxScroll > 0 ? stage.scrollTop / maxScroll : 0
+    if (initialReadingPercent === null || stage.scrollTop !== initialScrollPos) {
+      saveScroll({ scrollPos: stage.scrollTop, readingPercent: getScrollReadingPercent(stage) }, true)
+    }
+  }, [html, loading, loadError, initialScrollPos, initialReadingPercent, saveScroll])
 
   // Re-apply persistent highlights whenever HTML or notes change
   useLayoutEffect(() => {
@@ -150,15 +158,10 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
     if (loading || loadError || !hasRestoredInitialScrollRef.current) return
     const stage = stageRef.current
     if (!stage) return
-    const ratio = scrollRatioRef.current
-    if (ratio <= 0) return
-    const rafId = requestAnimationFrame(() => {
-      const maxScroll = stage.scrollHeight - stage.clientHeight
-      if (maxScroll > 0) {
-        stage.scrollTop = Math.round(ratio * maxScroll)
-      }
-    })
-    return () => cancelAnimationFrame(rafId)
+    const maxScroll = stage.scrollHeight - stage.clientHeight
+    if (maxScroll > 0) {
+      stage.scrollTo({ top: Math.round(scrollRatioRef.current * maxScroll), behavior: 'instant' })
+    }
   }, [paperWidth, paperMarginX, fontSize, readerFontFamily, zoom, loading, loadError])
 
   // Handle jump-to-note anchor
@@ -182,18 +185,11 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
 
   const handleScroll = (): void => {
     const stage = stageRef.current
-    if (!stage) return
-    const maxScroll = stage.scrollHeight - stage.clientHeight
-    if (maxScroll > 0) {
-      scrollRatioRef.current = Math.min(1, Math.max(0, stage.scrollTop / maxScroll))
-    } else {
-      scrollRatioRef.current = 0
+    if (stage && !loading && !loadError) {
+      const maxScroll = stage.scrollHeight - stage.clientHeight
+      if (maxScroll > 0) scrollRatioRef.current = stage.scrollTop / maxScroll
+      saveScroll({ scrollPos: stage.scrollTop, readingPercent: getScrollReadingPercent(stage) })
     }
-    if (scrollTimerRef.current) window.clearTimeout(scrollTimerRef.current)
-    const top = stage.scrollTop
-    scrollTimerRef.current = window.setTimeout(() => {
-      onScrollSave(top)
-    }, 450)
   }
 
   const findNearestBlockAnchor = (box: MarqueeBox): { anchor: DocumentAnchor; blockText: string } => {
@@ -395,7 +391,10 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
 
       <article
         className="paper-sheet"
-        style={{ maxWidth: Math.round(paperWidth * clampedWidthScale) }}
+        style={{
+          '--paper-padding-x': `${paperMarginX}px`,
+          maxWidth: Math.round(paperWidth * clampedWidthScale)
+        } as React.CSSProperties}
       >
         {loading ? (
           <div style={{ color: 'var(--text-muted)', padding: '32px 0' }}>正在排版文档…</div>
@@ -405,7 +404,7 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
           <div
             ref={proseRef}
             className="prose-paper"
-            style={{ fontSize: `calc(var(--reader-font-size, 16.5px) * ${zoom})` }}
+            style={{ fontSize: fontSize * zoom, fontFamily: readerFontFamily }}
             onMouseUp={handleMouseUp}
             onClick={handleClick}
             onMouseMove={handleMouseMove}

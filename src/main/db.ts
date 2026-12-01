@@ -25,9 +25,16 @@ interface RawDocRow {
   file_hash: string
   outline_md: string | null
   last_scroll_pos: number
+  last_pdf_page: number
+  reading_percent: number | null
+  is_favorite: number
+  cover_id: string | null
   created_at: number
   updated_at: number
 }
+
+const selectDocuments = `SELECT documents.*, document_covers.id AS cover_id
+  FROM documents LEFT JOIN document_covers ON document_covers.doc_id = documents.id`
 
 interface RawChunkRow {
   id: string
@@ -79,6 +86,10 @@ function mapDoc(row: RawDocRow): DocumentRecord {
     fileHash: row.file_hash,
     outlineMd: row.outline_md,
     lastScrollPos: Number(row.last_scroll_pos ?? 0),
+    lastPdfPage: row.last_pdf_page,
+    readingPercent: row.reading_percent,
+    isFavorite: row.is_favorite === 1,
+    coverId: row.cover_id,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at)
   }
@@ -148,8 +159,17 @@ export class LibraryDatabase {
         file_hash TEXT,
         outline_md TEXT,
         last_scroll_pos REAL DEFAULT 0,
+        last_pdf_page INTEGER NOT NULL DEFAULT 1,
+        reading_percent INTEGER CHECK (reading_percent BETWEEN 0 AND 100),
+        is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS document_covers (
+        doc_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        png BLOB NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS doc_chunks (
@@ -209,6 +229,16 @@ export class LibraryDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_chat_doc ON chat_messages(doc_id, created_at);
     `)
+    const columns = this.db.prepare('PRAGMA table_info(documents)').all()
+    if (!columns.some((column) => column.name === 'last_pdf_page')) {
+      this.db.exec('ALTER TABLE documents ADD COLUMN last_pdf_page INTEGER NOT NULL DEFAULT 1')
+    }
+    if (!columns.some((column) => column.name === 'reading_percent')) {
+      this.db.exec('ALTER TABLE documents ADD COLUMN reading_percent INTEGER CHECK (reading_percent BETWEEN 0 AND 100)')
+    }
+    if (!columns.some((column) => column.name === 'is_favorite')) {
+      this.db.exec('ALTER TABLE documents ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1))')
+    }
   }
 
   close(): void {
@@ -217,21 +247,21 @@ export class LibraryDatabase {
 
   listDocuments(): DocumentRecord[] {
     const rows = this.db
-      .prepare('SELECT * FROM documents ORDER BY updated_at DESC, created_at DESC')
+      .prepare(`${selectDocuments} ORDER BY updated_at DESC, created_at DESC`)
       .all() as unknown as RawDocRow[]
     return rows.map(mapDoc)
   }
 
   getDocument(docId: string): DocumentRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM documents WHERE id = ?')
+      .prepare(`${selectDocuments} WHERE documents.id = ?`)
       .get(docId) as unknown as RawDocRow | undefined
     return row ? mapDoc(row) : null
   }
 
   findDocumentByHash(fileHash: string): DocumentRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM documents WHERE file_hash = ? LIMIT 1')
+      .prepare(`${selectDocuments} WHERE file_hash = ? LIMIT 1`)
       .get(fileHash) as unknown as RawDocRow | undefined
     return row ? mapDoc(row) : null
   }
@@ -257,10 +287,36 @@ export class LibraryDatabase {
     this.db.prepare('UPDATE documents SET updated_at = ? WHERE id = ?').run(Date.now(), docId)
   }
 
-  updateScrollPos(docId: string, scrollPos: number): void {
+  readDocumentCover(docId: string, coverId: string): Uint8Array | null {
+    const row = this.db
+      .prepare('SELECT png FROM document_covers WHERE doc_id = ? AND id = ?')
+      .get(docId, coverId) as { png: Uint8Array } | undefined
+    return row?.png ?? null
+  }
+
+  setDocumentCover(docId: string, png: Uint8Array): string {
+    const coverId = crypto.randomUUID()
     this.db
-      .prepare('UPDATE documents SET last_scroll_pos = ?, updated_at = ? WHERE id = ?')
-      .run(scrollPos, Date.now(), docId)
+      .prepare(`INSERT INTO document_covers (doc_id, id, png) VALUES (?, ?, ?)
+        ON CONFLICT(doc_id) DO UPDATE SET id = excluded.id, png = excluded.png`)
+      .run(docId, coverId, png)
+    return coverId
+  }
+
+  resetDocumentCover(docId: string): void {
+    this.db.prepare('DELETE FROM document_covers WHERE doc_id = ?').run(docId)
+  }
+
+  setDocumentFavorite(docId: string, isFavorite: boolean): void {
+    this.db.prepare('UPDATE documents SET is_favorite = ? WHERE id = ?').run(Number(isFavorite), docId)
+  }
+
+  updateScrollPos(docId: string, scrollPos: number, pdfPage?: number, readingPercent?: number): void {
+    this.db
+      .prepare(`UPDATE documents SET last_scroll_pos = ?,
+        last_pdf_page = COALESCE(?, last_pdf_page),
+        reading_percent = COALESCE(?, reading_percent), updated_at = ? WHERE id = ?`)
+      .run(scrollPos, pdfPage ?? null, readingPercent ?? null, Date.now(), docId)
   }
 
   updateOutline(docId: string, outlineMd: string): void {

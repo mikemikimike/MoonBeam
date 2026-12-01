@@ -19,12 +19,16 @@ const api: BanduApi = {
   importPaths: (paths: string[]) => ipcRenderer.invoke('doc:import-paths', paths),
   importSampleDocument: () => ipcRenderer.invoke('doc:import-sample'),
   readDocumentBytes: (docId: string) => ipcRenderer.invoke('doc:read-file', docId),
+  readDocumentCover: (docId, coverId) => ipcRenderer.invoke('doc:read-cover', docId, coverId),
+  chooseDocumentCover: (docId) => ipcRenderer.invoke('doc:choose-cover', docId),
+  resetDocumentCover: (docId) => ipcRenderer.invoke('doc:reset-cover', docId),
+  setDocumentFavorite: (docId, isFavorite) => ipcRenderer.invoke('doc:set-favorite', docId, isFavorite),
   saveDocChunks: (docId: string, chunks: DocChunkInput[]) =>
     ipcRenderer.invoke('doc:save-chunks', docId, chunks),
   searchDocChunks: (docId: string, query: string, limit?: number) =>
     ipcRenderer.invoke('doc:search-chunks', docId, query, limit),
-  updateScrollPos: (docId: string, scrollPos: number) =>
-    ipcRenderer.invoke('doc:update-scroll', docId, scrollPos),
+  updateScrollPos: (docId, scrollPos, pdfPage, readingPercent) =>
+    ipcRenderer.invoke('doc:update-scroll', docId, scrollPos, pdfPage, readingPercent),
   updateOutline: (docId: string, outlineMd: string) =>
     ipcRenderer.invoke('doc:update-outline', docId, outlineMd),
   deleteDocument: (docId: string) => ipcRenderer.invoke('doc:delete', docId),
