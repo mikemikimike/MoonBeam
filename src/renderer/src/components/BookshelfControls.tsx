@@ -20,7 +20,7 @@ const formatChoices = [
 ] as const
 
 const sortChoices = [
-  { value: 'recent', label: '最近活动' },
+  { value: 'recent', label: '最近阅读' },
   { value: 'added', label: '最近导入' },
   { value: 'title', label: '标题顺序' }
 ] as const

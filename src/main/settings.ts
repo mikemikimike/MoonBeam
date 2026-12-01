@@ -15,6 +15,7 @@ import type {
   CloseBehavior,
   CustomModelPreset,
   CustomPrompts,
+  NoteMarkStyle,
   PaperBgPreset,
   PdfLayoutMode,
   SearchProvider
@@ -42,6 +43,7 @@ interface StoredSettings {
   uiFontFamily: string
   accentColor: string
   paperBgPreset: PaperBgPreset
+  defaultMarkStyle: NoteMarkStyle
   customPrompts: CustomPrompts
   temperature: number
   maxTokens: number | null
@@ -68,6 +70,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   uiFontFamily: DEFAULT_APPEARANCE.uiFontFamily,
   accentColor: DEFAULT_APPEARANCE.accentColor,
   paperBgPreset: DEFAULT_APPEARANCE.paperBgPreset,
+  defaultMarkStyle: DEFAULT_APPEARANCE.defaultMarkStyle,
   customPrompts: { ...DEFAULT_PROMPTS },
   temperature: 0.35,
   maxTokens: null,
@@ -177,6 +180,7 @@ export class SettingsStore {
         uiFontFamily: sanitizeFontSetting(raw.uiFontFamily),
         accentColor: sanitizeHexColor(raw.accentColor),
         paperBgPreset: sanitizePaperBgPreset(raw.paperBgPreset),
+        defaultMarkStyle: raw.defaultMarkStyle === 'underline' ? 'underline' : 'highlight',
         customPrompts: migratePrompts(raw.customPrompts),
         temperature:
           typeof raw.temperature === 'number' && raw.temperature >= 0 && raw.temperature <= 1.5
@@ -227,6 +231,7 @@ export class SettingsStore {
       uiFontFamily: this.state.uiFontFamily,
       accentColor: this.state.accentColor,
       paperBgPreset: this.state.paperBgPreset,
+      defaultMarkStyle: this.state.defaultMarkStyle,
       customPrompts: { ...DEFAULT_PROMPTS, ...this.state.customPrompts },
       temperature: this.state.temperature,
       maxTokens: this.state.maxTokens,
@@ -328,6 +333,10 @@ export class SettingsStore {
     }
     if (patch.paperBgPreset !== undefined) {
       this.state.paperBgPreset = sanitizePaperBgPreset(patch.paperBgPreset)
+    }
+    if (patch.defaultMarkStyle !== undefined) {
+      this.state.defaultMarkStyle =
+        patch.defaultMarkStyle === 'underline' ? 'underline' : 'highlight'
     }
     if (patch.customPrompts !== undefined) {
       const next = { ...this.state.customPrompts }

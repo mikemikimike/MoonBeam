@@ -165,7 +165,9 @@ function wrapTextRangeInBlock(
     const middleNode = localStart > 0 ? targetNode.splitText(localStart) : targetNode
 
     const mark = document.createElement('mark')
-    mark.className = `bandu-highlight hl-${note.highlightColor || 'amber'}`
+    mark.className = `bandu-highlight hl-${note.highlightColor || 'amber'} style-${
+      note.markStyle || 'highlight'
+    }`
     mark.setAttribute('data-note-id', note.id)
     middleNode.parentNode?.insertBefore(mark, middleNode)
     mark.appendChild(middleNode)
@@ -216,7 +218,8 @@ export function applyFlowHighlights(container: HTMLElement, notes: NoteRecord[])
 export function jumpToFlowAnchor(
   container: HTMLElement,
   anchor: Extract<DocumentAnchor, { kind: 'flow' }>,
-  noteId?: string
+  noteId?: string,
+  stage?: HTMLElement | null
 ): void {
   let target: HTMLElement | null = null
   if (noteId) {
@@ -232,7 +235,15 @@ export function jumpToFlowAnchor(
   }
   if (!target) return
 
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const stageEl = stage ?? (container.closest('.reader-stage') as HTMLElement | null)
+  if (stageEl) {
+    const stageRect = stageEl.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    const offsetTop = targetRect.top - stageRect.top + stageEl.scrollTop
+    const desiredTop = Math.max(0, offsetTop - stageEl.clientHeight / 2 + targetRect.height / 2)
+    stageEl.scrollTo({ top: desiredTop, behavior: 'smooth' })
+  }
+
   const flashEl = target.closest('[data-block-index]') ?? target
   flashEl.classList.remove('bandu-flash')
   void (flashEl as HTMLElement).offsetWidth

@@ -1,3 +1,5 @@
+import type { NoteMarkStyle } from './highlightColors'
+
 export type PaperBgPreset = 'default' | 'pure' | 'sepia' | 'mint' | 'slate'
 
 export const DEFAULT_APPEARANCE = {
@@ -8,7 +10,8 @@ export const DEFAULT_APPEARANCE = {
   readerFontFamily: '',
   uiFontFamily: '',
   accentColor: '',
-  paperBgPreset: 'default' as PaperBgPreset
+  paperBgPreset: 'default' as PaperBgPreset,
+  defaultMarkStyle: 'highlight' as NoteMarkStyle
 }
 
 export const PAPER_BG_VALUES: ReadonlySet<PaperBgPreset> = new Set([

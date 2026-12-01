@@ -10,7 +10,7 @@ import '../styles/bookshelf.css'
 
 const shelfViews = [
   { id: 'all', label: '全部文档', icon: BookOpen },
-  { id: 'reading', label: '阅读中', icon: Clock },
+  { id: 'reading', label: '最近阅读', icon: Clock },
   { id: 'favorites', label: '收藏', icon: Heart }
 ] as const
 
@@ -18,19 +18,25 @@ export type BookshelfView = (typeof shelfViews)[number]['id']
 
 const titleOrder = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
-const sortDocuments = {
-  recent: (first: DocumentRecord, second: DocumentRecord) =>
-    second.updatedAt - first.updatedAt || second.createdAt - first.createdAt,
-  added: (first: DocumentRecord, second: DocumentRecord) => second.createdAt - first.createdAt,
-  title: (first: DocumentRecord, second: DocumentRecord) => titleOrder.compare(first.title, second.title)
-}
-
 function hasReadingPosition(doc: DocumentRecord): boolean {
   return doc.lastScrollPos > 0 || doc.lastPdfPage > 1
 }
 
-function isReading(doc: DocumentRecord): boolean {
-  return doc.readingPercent !== 100 && ((doc.readingPercent ?? 0) > 0 || hasReadingPosition(doc))
+function hasBeenOpened(doc: DocumentRecord): boolean {
+  return doc.lastOpenedAt !== null || hasReadingPosition(doc)
+}
+
+function getOpenedTimestamp(doc: DocumentRecord): number {
+  return doc.lastOpenedAt ?? (hasReadingPosition(doc) ? doc.updatedAt : -1)
+}
+
+const sortDocuments = {
+  recent: (first: DocumentRecord, second: DocumentRecord) =>
+    getOpenedTimestamp(second) - getOpenedTimestamp(first) ||
+    second.updatedAt - first.updatedAt ||
+    second.createdAt - first.createdAt,
+  added: (first: DocumentRecord, second: DocumentRecord) => second.createdAt - first.createdAt,
+  title: (first: DocumentRecord, second: DocumentRecord) => titleOrder.compare(first.title, second.title)
 }
 
 function getShelfReadingPercent(doc: DocumentRecord): number | null {
@@ -163,7 +169,17 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
       <button className="book-card-open" type="button" onClick={() => onOpen(doc)} title={doc.title}>
         <BookCover doc={doc} />
         <span className="book-card-details">
-          <span className="book-card-title shelf-book-name">{doc.title}</span>
+          <span className="book-card-title shelf-book-name">
+            {doc.title}
+            {doc.isFavorite && (
+              <Heart
+                className="book-card-fav-icon"
+                size={12}
+                fill="currentColor"
+                aria-label="已收藏"
+              />
+            )}
+          </span>
           <span className="book-card-format">{formatLabels[doc.format]}</span>
           <span className="book-card-progress">已阅读 <ReadingPercent percent={getShelfReadingPercent(doc)} /></span>
         </span>
@@ -280,16 +296,17 @@ export function Bookshelf({
   const titleQuery = query.trim().toLowerCase()
   const visibleDocs = docs.filter((doc) => (
     (filters.format === 'all' || doc.format === filters.format) &&
-    (view === 'all' || (view === 'reading' ? isReading(doc) : doc.isFavorite))
+    (view === 'all' || (view === 'reading' ? hasBeenOpened(doc) : doc.isFavorite))
   ))
   const recent = view === 'all' && !titleQuery
-    ? visibleDocs.filter(isReading).sort(sortDocuments.recent)[0]
+    ? visibleDocs.filter(hasBeenOpened).sort(sortDocuments.recent)[0]
     : undefined
-  const matches = visibleDocs.filter((doc) => doc.title.toLowerCase().includes(titleQuery)).sort(sortDocuments[filters.sort])
+  const activeSort = view === 'reading' ? 'recent' : filters.sort
+  const matches = visibleDocs.filter((doc) => doc.title.toLowerCase().includes(titleQuery)).sort(sortDocuments[activeSort])
   const viewTitle = shelfViews.find((item) => item.id === view)?.label
   const emptyMessage = titleQuery || filters.format !== 'all'
     ? '没有找到匹配的文档'
-    : view === 'reading' ? '暂无阅读中的文档' : '暂无收藏文档'
+    : view === 'reading' ? '暂无最近阅读记录' : '暂无收藏文档'
 
   const changeView = (nextView: BookshelfView): void => {
     if (nextView === view) return

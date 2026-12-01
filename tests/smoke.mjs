@@ -383,3 +383,115 @@ test('The bookshelf appearance drawer and reader settings share appearance contr
   assert.match(shelfStyles, /--shelf-accent:\s*var\(--accent\)/)
   assert.match(shelfStyles, /--shelf-canvas:\s*var\(--bg-app\)/)
 })
+
+test('Recent reading uses dedicated lastOpenedAt isolated from imports/metadata and note-jump avoids scrollIntoView', async () => {
+  const { LibraryDatabase } = await importTypeScript('../src/main/db.ts')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'moonbeam-recent-'))
+  const dbPath = path.join(root, 'library.db')
+  let library
+  try {
+    library = new LibraryDatabase(dbPath, root)
+    library.insertDocument({ id: 'a', title: 'Doc A', format: 'md', filePath: 'files/a.md', fileHash: 'ha' })
+    library.insertDocument({ id: 'b', title: 'Doc B', format: 'pdf', filePath: 'files/b.pdf', fileHash: 'hb' })
+
+    // Importing alone leaves lastOpenedAt null
+    assert.equal(library.getDocument('a').lastOpenedAt, null)
+    assert.equal(library.getDocument('b').lastOpenedAt, null)
+
+    const tsA = library.markDocumentOpened('a')
+    await new Promise((r) => setTimeout(r, 15))
+    const tsB = library.markDocumentOpened('b')
+    assert.ok(tsB > tsA)
+
+    // Metadata updates / outline / favorite on Doc A must NOT alter lastOpenedAt
+    library.updateOutline('a', '# Outline')
+    library.setDocumentFavorite('a', true)
+    assert.equal(library.getDocument('a').lastOpenedAt, tsA)
+    assert.equal(library.getDocument('a').isFavorite, true)
+
+    // Unopened doc C imported later stays unopened
+    library.insertDocument({ id: 'c', title: 'Doc C', format: 'txt', filePath: 'files/c.txt', fileHash: 'hc' })
+    assert.equal(library.getDocument('c').lastOpenedAt, null)
+  } finally {
+    library?.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+
+  // Verify outer viewport lock and absence of scrollIntoView on reader/drawer targets
+  const globalCss = fs.readFileSync(path.resolve('src/renderer/src/styles/global.css'), 'utf8')
+  assert.ok(globalCss.includes('overflow: clip;'), 'Outer shell should use overflow: clip')
+  for (const rel of [
+    'src/renderer/src/engine/anchorUtils.ts',
+    'src/renderer/src/components/FlowReader.tsx',
+    'src/renderer/src/components/PdfReader.tsx',
+    'src/renderer/src/components/RightDrawer.tsx'
+  ]) {
+    const src = fs.readFileSync(path.resolve(rel), 'utf8')
+    assert.ok(!src.includes('.scrollIntoView('), `${rel} should not call scrollIntoView directly`)
+  }
+
+  const topBarSrc = fs.readFileSync(path.resolve('src/renderer/src/components/TopBar.tsx'), 'utf8')
+  const leftDrawerSrc = fs.readFileSync(path.resolve('src/renderer/src/components/LeftDrawer.tsx'), 'utf8')
+  assert.ok(topBarSrc.includes('onToggleFavorite'), 'TopBar should support favorite toggle in reader')
+  assert.ok(leftDrawerSrc.includes("docScope === 'recent'") && leftDrawerSrc.includes("docScope === 'favorites'"))
+})
+
+test('Font picker uses custom unfiltered combobox, Ctrl+wheel zoom is wired, and notes support highlight/underline styles', async () => {
+  const { LibraryDatabase } = await importTypeScript('../src/main/db.ts')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'moonbeam-note-style-'))
+  const dbPath = path.join(root, 'library.db')
+  let library
+  try {
+    // Legacy database without mark_style column
+    const legacy = new DatabaseSync(dbPath)
+    legacy.exec(`
+      CREATE TABLE documents (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, format TEXT NOT NULL, file_path TEXT,
+        file_hash TEXT, outline_md TEXT, last_scroll_pos REAL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE notes (
+        id TEXT PRIMARY KEY, doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        anchor_json TEXT, quote_text TEXT, image_path TEXT,
+        highlight_color TEXT DEFAULT 'amber', content_md TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO documents VALUES ('d1', 'Doc', 'md', 'files/d1.md', 'h1', NULL, 0, 1, 1);
+      INSERT INTO notes VALUES ('n-legacy', 'd1', NULL, 'quote', NULL, 'blue', 'legacy note', 1, 1);
+    `)
+    legacy.close()
+
+    library = new LibraryDatabase(dbPath, root)
+    const [legacyNote] = library.listNotes('d1')
+    assert.equal(legacyNote.markStyle, 'highlight')
+
+    const created = library.createNote({
+      docId: 'd1',
+      quoteText: 'hello',
+      highlightColor: 'rose',
+      markStyle: 'underline',
+      contentMd: 'underlined note'
+    })
+    assert.equal(created.markStyle, 'underline')
+    assert.equal(created.highlightColor, 'rose')
+
+    const toggled = library.updateNote({ id: created.id, markStyle: 'highlight' })
+    assert.equal(toggled.markStyle, 'highlight')
+    assert.equal(toggled.highlightColor, 'rose')
+    assert.equal(toggled.contentMd, 'underlined note')
+  } finally {
+    library?.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+
+  const appearanceSrc = fs.readFileSync(path.resolve('src/renderer/src/components/AppearanceControls.tsx'), 'utf8')
+  assert.ok(!appearanceSrc.includes('<datalist'), 'AppearanceControls must not use native filtered <datalist>')
+  assert.ok(appearanceSrc.includes('font-dropdown') && appearanceSrc.includes('defaultMarkStyle'))
+
+  const appSrc = fs.readFileSync(path.resolve('src/renderer/src/App.tsx'), 'utf8')
+  assert.ok(appSrc.includes("addEventListener('wheel', onWheel, { passive: false })"))
+
+  const paperCss = fs.readFileSync(path.resolve('src/renderer/src/styles/paper.css'), 'utf8')
+  const pdfCss = fs.readFileSync(path.resolve('src/renderer/src/styles/pdf.css'), 'utf8')
+  assert.ok(paperCss.includes('.style-underline') && pdfCss.includes('.style-underline'))
+})

@@ -33,6 +33,15 @@
   --hl-orange: rgba(232, 140, 74, 0.3);
   --hl-gray: rgba(142, 138, 128, 0.26);
 
+  --ul-amber: #d99b16;
+  --ul-green: #2e8f68;
+  --ul-blue: #357fd6;
+  --ul-rose: #d14d63;
+  --ul-purple: #845ec9;
+  --ul-teal: #248a8c;
+  --ul-orange: #d97128;
+  --ul-gray: #7c786e;
+
   --danger: #b53d3d;
   --danger-soft: rgba(181, 61, 61, 0.1);
 
@@ -84,6 +93,15 @@
   --hl-teal: rgba(56, 163, 165, 0.26);
   --hl-orange: rgba(232, 140, 74, 0.26);
   --hl-gray: rgba(142, 138, 128, 0.24);
+
+  --ul-amber: #e6b238;
+  --ul-green: #6ab097;
+  --ul-blue: #64a5e8;
+  --ul-rose: #e07282;
+  --ul-purple: #9b7bd8;
+  --ul-teal: #38a3a5;
+  --ul-orange: #e88c4a;
+  --ul-gray: #9a968c;
 
   --danger: #e26d6d;
   --danger-soft: rgba(226, 109, 109, 0.14);

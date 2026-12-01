@@ -12,6 +12,7 @@ import type {
   DocumentAnchor,
   DocumentRecord,
   HighlightColor,
+  NoteMarkStyle,
   NoteRecord,
   SearchSource,
   UpdateNoteInput
@@ -29,6 +30,7 @@ interface RawDocRow {
   reading_percent: number | null
   is_favorite: number
   cover_id: string | null
+  last_opened_at: number | null
   created_at: number
   updated_at: number
 }
@@ -52,6 +54,7 @@ interface RawNoteRow {
   quote_text: string | null
   image_path: string | null
   highlight_color: string | null
+  mark_style: string | null
   content_md: string
   created_at: number
   updated_at: number
@@ -90,6 +93,10 @@ function mapDoc(row: RawDocRow): DocumentRecord {
     readingPercent: row.reading_percent,
     isFavorite: row.is_favorite === 1,
     coverId: row.cover_id,
+    lastOpenedAt:
+      row.last_opened_at === null || row.last_opened_at === undefined
+        ? null
+        : Number(row.last_opened_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at)
   }
@@ -114,6 +121,7 @@ function mapNote(row: RawNoteRow): NoteRecord {
     quoteText: row.quote_text,
     imagePath: row.image_path,
     highlightColor: (row.highlight_color || 'amber') as HighlightColor,
+    markStyle: (row.mark_style === 'underline' ? 'underline' : 'highlight') as NoteMarkStyle,
     contentMd: row.content_md,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at)
@@ -162,6 +170,7 @@ export class LibraryDatabase {
         last_pdf_page INTEGER NOT NULL DEFAULT 1,
         reading_percent INTEGER CHECK (reading_percent BETWEEN 0 AND 100),
         is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+        last_opened_at INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -209,6 +218,7 @@ export class LibraryDatabase {
         quote_text TEXT,
         image_path TEXT,
         highlight_color TEXT DEFAULT 'amber',
+        mark_style TEXT NOT NULL DEFAULT 'highlight',
         content_md TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -238,6 +248,13 @@ export class LibraryDatabase {
     }
     if (!columns.some((column) => column.name === 'is_favorite')) {
       this.db.exec('ALTER TABLE documents ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1))')
+    }
+    if (!columns.some((column) => column.name === 'last_opened_at')) {
+      this.db.exec('ALTER TABLE documents ADD COLUMN last_opened_at INTEGER')
+    }
+    const noteColumns = this.db.prepare('PRAGMA table_info(notes)').all()
+    if (!noteColumns.some((column) => column.name === 'mark_style')) {
+      this.db.exec("ALTER TABLE notes ADD COLUMN mark_style TEXT NOT NULL DEFAULT 'highlight'")
     }
   }
 
@@ -309,6 +326,12 @@ export class LibraryDatabase {
 
   setDocumentFavorite(docId: string, isFavorite: boolean): void {
     this.db.prepare('UPDATE documents SET is_favorite = ? WHERE id = ?').run(Number(isFavorite), docId)
+  }
+
+  markDocumentOpened(docId: string): number {
+    const now = Date.now()
+    this.db.prepare('UPDATE documents SET last_opened_at = ? WHERE id = ?').run(now, docId)
+    return now
   }
 
   updateScrollPos(docId: string, scrollPos: number, pdfPage?: number, readingPercent?: number): void {
@@ -494,10 +517,11 @@ export class LibraryDatabase {
   createNote(input: CreateNoteInput): NoteRecord {
     const id = crypto.randomUUID()
     const now = Date.now()
+    const markStyle: NoteMarkStyle = input.markStyle === 'underline' ? 'underline' : 'highlight'
     this.db
       .prepare(
-        `INSERT INTO notes (id, doc_id, anchor_json, quote_text, image_path, highlight_color, content_md, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO notes (id, doc_id, anchor_json, quote_text, image_path, highlight_color, mark_style, content_md, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -506,6 +530,7 @@ export class LibraryDatabase {
         input.quoteText ?? null,
         input.imagePath ?? null,
         input.highlightColor ?? 'amber',
+        markStyle,
         input.contentMd,
         now,
         now
@@ -523,10 +548,20 @@ export class LibraryDatabase {
     }
     const nextContent = input.contentMd !== undefined ? input.contentMd : existing.content_md
     const nextColor = input.highlightColor !== undefined ? input.highlightColor : existing.highlight_color
+    const nextMarkStyle: NoteMarkStyle =
+      input.markStyle !== undefined
+        ? input.markStyle === 'underline'
+          ? 'underline'
+          : 'highlight'
+        : existing.mark_style === 'underline'
+          ? 'underline'
+          : 'highlight'
     const now = Date.now()
     this.db
-      .prepare('UPDATE notes SET content_md = ?, highlight_color = ?, updated_at = ? WHERE id = ?')
-      .run(nextContent, nextColor, now, input.id)
+      .prepare(
+        'UPDATE notes SET content_md = ?, highlight_color = ?, mark_style = ?, updated_at = ? WHERE id = ?'
+      )
+      .run(nextContent, nextColor, nextMarkStyle, now, input.id)
     const updated = this.db
       .prepare('SELECT * FROM notes WHERE id = ?')
       .get(input.id) as unknown as RawNoteRow

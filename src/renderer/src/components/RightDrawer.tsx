@@ -6,10 +6,12 @@ import {
   Download,
   ExternalLink,
   Globe,
+  Highlighter,
   MapPin,
   Send,
   Square,
   Trash2,
+  Underline,
   X
 } from 'lucide-react'
 import { HIGHLIGHT_COLORS, HIGHLIGHT_COLOR_MAP } from '../../../shared/highlightColors'
@@ -19,6 +21,7 @@ import type {
   DocumentAnchor,
   DocumentRecord,
   HighlightColor,
+  NoteMarkStyle,
   NoteRecord,
   SearchSource
 } from '../../../shared/types'
@@ -49,9 +52,13 @@ interface RightDrawerProps {
     quoteText: string | null
     imagePath: string | null
     highlightColor: HighlightColor
+    markStyle?: NoteMarkStyle
     contentMd: string
   }) => Promise<void>
-  onUpdateNote: (id: string, patch: { contentMd?: string; highlightColor?: HighlightColor }) => Promise<void>
+  onUpdateNote: (
+    id: string,
+    patch: { contentMd?: string; highlightColor?: HighlightColor; markStyle?: NoteMarkStyle }
+  ) => Promise<void>
   onDeleteNote: (id: string) => Promise<void>
   onJumpToNote: (note: NoteRecord) => void
   onExportNotes: () => Promise<void>
@@ -110,7 +117,10 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   }, [activeDoc?.id])
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const scroller = chatEndRef.current?.closest('.drawer-content') as HTMLElement | null
+    if (scroller) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' })
+    }
   }, [chatMessages, streamingText])
 
   useEffect(() => {
@@ -682,19 +692,47 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                         color: 'var(--text-muted)'
                       }}
                     >
-                      <div className="color-dots" title="更换高亮颜色">
-                        {HIGHLIGHT_COLORS.map((c) => (
-                          <button
-                            key={c.id}
-                            className={`color-dot ${c.id} ${
-                              note.highlightColor === c.id ? 'selected' : ''
-                            }`}
-                            style={{ width: 12, height: 12 }}
-                            onClick={() => void onUpdateNote(note.id, { highlightColor: c.id })}
-                            title={c.label}
-                            aria-label={c.label}
-                          />
-                        ))}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div className="color-dots" title="更换标记颜色">
+                          {HIGHLIGHT_COLORS.map((c) => (
+                            <button
+                              key={c.id}
+                              className={`color-dot ${c.id} ${
+                                note.highlightColor === c.id ? 'selected' : ''
+                              }`}
+                              style={{ width: 12, height: 12 }}
+                              onClick={() => void onUpdateNote(note.id, { highlightColor: c.id })}
+                              title={c.label}
+                              aria-label={c.label}
+                            />
+                          ))}
+                        </div>
+                        {note.anchor && !note.imagePath && (
+                          <div className="mark-style-toggle" title="切换高亮 / 下划线">
+                            <button
+                              type="button"
+                              className={`mark-style-btn ${
+                                note.markStyle !== 'underline' ? 'active' : ''
+                              }`}
+                              onClick={() => void onUpdateNote(note.id, { markStyle: 'highlight' })}
+                              title="荧光高亮"
+                              aria-label="荧光高亮"
+                            >
+                              <Highlighter size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`mark-style-btn ${
+                                note.markStyle === 'underline' ? 'active' : ''
+                              }`}
+                              onClick={() => void onUpdateNote(note.id, { markStyle: 'underline' })}
+                              title="下划线"
+                              aria-label="下划线"
+                            >
+                              <Underline size={11} />
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <div style={{ display: 'flex', gap: 4 }}>
                         {note.anchor && (

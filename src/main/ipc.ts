@@ -240,6 +240,10 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): void {
     db.setDocumentFavorite(docId, isFavorite)
   })
 
+  ipcMain.handle('doc:mark-opened', (_e, docId: string) => {
+    return db.markDocumentOpened(docId)
+  })
+
   ipcMain.handle('doc:save-chunks', (_e, docId: string, chunks: DocChunkInput[]) => {
     db.replaceChunks(docId, chunks)
   })

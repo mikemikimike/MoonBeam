@@ -5,6 +5,7 @@ import {
   Copy,
   Crop,
   FolderOpen,
+  Heart,
   Maximize2,
   Minimize2,
   Minus,
@@ -44,6 +45,7 @@ interface TopBarProps {
   onToggleRight: () => void
   onImport: () => void
   onToggleTheme: () => void
+  onToggleFavorite: () => void
   onOpenSettings: () => void
   onToggleFullscreen: () => void
   onZoomChange: (nextZoom: number) => void
@@ -77,6 +79,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleRight,
   onImport,
   onToggleTheme,
+  onToggleFavorite,
   onOpenSettings,
   onToggleFullscreen,
   onZoomChange,
@@ -217,6 +220,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="topbar-group topbar-actions">
         {doc && (
           <>
+            <button
+              className={`icon-btn ${doc.isFavorite ? 'active' : ''}`}
+              onClick={onToggleFavorite}
+              title={doc.isFavorite ? '取消收藏' : '收藏文档'}
+              aria-label={doc.isFavorite ? '取消收藏' : '收藏文档'}
+              aria-pressed={doc.isFavorite}
+            >
+              <Heart size={15} fill={doc.isFavorite ? 'currentColor' : 'none'} />
+            </button>
             <button className="icon-btn" onClick={onImport} title="导入文档 (Ctrl+O)">
               <FolderOpen size={15} />
               <span>导入</span>

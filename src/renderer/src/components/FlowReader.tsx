@@ -167,7 +167,7 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   // Handle jump-to-note anchor
   useEffect(() => {
     if (!jumpTarget || jumpTarget.anchor.kind !== 'flow' || !proseRef.current) return
-    jumpToFlowAnchor(proseRef.current, jumpTarget.anchor, jumpTarget.noteId)
+    jumpToFlowAnchor(proseRef.current, jumpTarget.anchor, jumpTarget.noteId, stageRef.current)
   }, [jumpTarget])
 
   // Handle TOC heading jump
@@ -175,7 +175,13 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
     if (!tocJumpTarget || !proseRef.current) return
     const target = proseRef.current.querySelector(`#${CSS.escape(tocJumpTarget.headingId)}`)
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const stage = stageRef.current
+      if (stage) {
+        const stageRect = stage.getBoundingClientRect()
+        const targetRect = target.getBoundingClientRect()
+        const desiredTop = Math.max(0, targetRect.top - stageRect.top + stage.scrollTop - 20)
+        stage.scrollTo({ top: desiredTop, behavior: 'smooth' })
+      }
       target.classList.remove('bandu-flash')
       void (target as HTMLElement).offsetWidth
       target.classList.add('bandu-flash')

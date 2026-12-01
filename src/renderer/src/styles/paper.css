@@ -237,6 +237,38 @@ mark.bandu-highlight.hl-gray {
   background: var(--hl-gray);
 }
 
+/* Underline note style */
+mark.bandu-highlight.style-underline {
+  background: transparent;
+  border-radius: 0;
+  padding: 0 0 1px;
+  border-bottom: 2px solid var(--ul-amber);
+}
+mark.bandu-highlight.style-underline.hl-amber {
+  border-bottom-color: var(--ul-amber);
+}
+mark.bandu-highlight.style-underline.hl-green {
+  border-bottom-color: var(--ul-green);
+}
+mark.bandu-highlight.style-underline.hl-blue {
+  border-bottom-color: var(--ul-blue);
+}
+mark.bandu-highlight.style-underline.hl-rose {
+  border-bottom-color: var(--ul-rose);
+}
+mark.bandu-highlight.style-underline.hl-purple {
+  border-bottom-color: var(--ul-purple);
+}
+mark.bandu-highlight.style-underline.hl-teal {
+  border-bottom-color: var(--ul-teal);
+}
+mark.bandu-highlight.style-underline.hl-orange {
+  border-bottom-color: var(--ul-orange);
+}
+mark.bandu-highlight.style-underline.hl-gray {
+  border-bottom-color: var(--ul-gray);
+}
+
 /* Flash animation when jumping from a note back to original text */
 .bandu-flash {
   animation: banduFlash 1.7s ease-out;

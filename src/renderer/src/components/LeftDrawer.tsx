@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, FileText, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Heart, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react'
 import type { CustomPrompts, DocChunk, DocumentRecord, TocItem } from '../../../shared/types'
 import {
   buildMapOutlineSegmentMessages,
@@ -20,6 +20,7 @@ interface LeftDrawerProps {
   onSelectDoc: (doc: DocumentRecord) => void
   onImport: () => void
   onDeleteDoc: (docId: string) => void
+  onToggleFavorite: (docId: string, nextFavorite: boolean) => void
   onJumpToToc: (item: TocItem) => void
   onOutlineSaved: (docId: string, outlineMd: string) => void
 }
@@ -77,10 +78,12 @@ export const LeftDrawer: React.FC<LeftDrawerProps> = ({
   onSelectDoc,
   onImport,
   onDeleteDoc,
+  onToggleFavorite,
   onJumpToToc,
   onOutlineSaved
 }) => {
   const [searchTerm, setSearchTerm] = useState('')
+  const [docScope, setDocScope] = useState<'all' | 'recent' | 'favorites'>('all')
   const [generating, setGenerating] = useState(false)
   const [progressLabel, setProgressLabel] = useState('')
   const [streamingOutline, setStreamingOutline] = useState('')
@@ -162,9 +165,21 @@ export const LeftDrawer: React.FC<LeftDrawerProps> = ({
     }
   }
 
-  const filteredDocs = docs.filter((d) =>
-    d.title.toLowerCase().includes(searchTerm.trim().toLowerCase())
-  )
+  const getOpenedRank = (d: DocumentRecord): number =>
+    d.lastOpenedAt ?? (d.lastScrollPos > 0 || d.lastPdfPage > 1 ? d.updatedAt : -1)
+
+  const filteredDocs = docs
+    .filter((d) => {
+      if (docScope === 'recent' && getOpenedRank(d) < 0) return false
+      if (docScope === 'favorites' && !d.isFavorite) return false
+      return d.title.toLowerCase().includes(searchTerm.trim().toLowerCase())
+    })
+    .sort((a, b) => {
+      if (docScope === 'recent') {
+        return getOpenedRank(b) - getOpenedRank(a) || b.createdAt - a.createdAt
+      }
+      return 0
+    })
 
   const displayedOutline = streamingOutline || activeDoc?.outlineMd || ''
 
@@ -358,9 +373,37 @@ export const LeftDrawer: React.FC<LeftDrawerProps> = ({
               </button>
             </div>
 
+            <div className="segmented-control" style={{ width: '100%' }}>
+              <button
+                className={`segmented-btn ${docScope === 'all' ? 'active' : ''}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => setDocScope('all')}
+              >
+                全部 ({docs.length})
+              </button>
+              <button
+                className={`segmented-btn ${docScope === 'recent' ? 'active' : ''}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => setDocScope('recent')}
+              >
+                最近
+              </button>
+              <button
+                className={`segmented-btn ${docScope === 'favorites' ? 'active' : ''}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => setDocScope('favorites')}
+              >
+                收藏
+              </button>
+            </div>
+
             {filteredDocs.length === 0 ? (
               <div style={{ color: 'var(--text-muted)', fontSize: 12.5, padding: 12 }}>
-                暂无文档
+                {docScope === 'recent'
+                  ? '暂无最近阅读记录'
+                  : docScope === 'favorites'
+                    ? '暂无收藏文档'
+                    : '暂无文档'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -414,21 +457,43 @@ export const LeftDrawer: React.FC<LeftDrawerProps> = ({
                           }}
                         >
                           <span className="format-pill">{doc.format}</span>
-                          <span>{formatRelativeTime(doc.updatedAt)}</span>
+                          <span>
+                            {formatRelativeTime(
+                              docScope === 'recent' ? (doc.lastOpenedAt ?? doc.updatedAt) : doc.updatedAt
+                            )}
+                          </span>
+                          {doc.readingPercent !== null && (
+                            <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                              {doc.readingPercent}%
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <button
-                        className="icon-btn"
-                        style={{ height: 26, padding: '0 6px' }}
-                        title="从本地库删除"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onDeleteDoc(doc.id)
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                        <button
+                          className={`icon-btn ${doc.isFavorite ? 'active' : ''}`}
+                          style={{ height: 26, padding: '0 6px' }}
+                          title={doc.isFavorite ? '取消收藏' : '收藏'}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onToggleFavorite(doc.id, !doc.isFavorite)
+                          }}
+                        >
+                          <Heart size={13} fill={doc.isFavorite ? 'currentColor' : 'none'} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          style={{ height: 26, padding: '0 6px' }}
+                          title="从本地库删除"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onDeleteDoc(doc.id)
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
                   )
                 })}

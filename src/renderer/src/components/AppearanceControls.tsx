@@ -1,5 +1,18 @@
-import { useEffect, useId, useState } from 'react'
-import { BookOpen, Check, Moon, MoveHorizontal, Pipette, RotateCcw, ScrollText, Sun } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  Highlighter,
+  Moon,
+  MoveHorizontal,
+  Pipette,
+  RotateCcw,
+  ScrollText,
+  Sun,
+  Underline,
+  X
+} from 'lucide-react'
 import {
   ACCENT_PRESETS,
   computeAccentTokens,
@@ -34,17 +47,48 @@ const pdfLayoutOptions = [
   { value: 'paged', label: '单页', icon: BookOpen }
 ] as const
 
+const markStyleOptions = [
+  { value: 'highlight', label: '荧光', icon: Highlighter },
+  { value: 'underline', label: '下划线', icon: Underline }
+] as const
+
 interface FontChoicesProps {
   label: string
   choices: readonly { id: string; label: string }[]
   value: string
-  listId: string
+  localFonts: string[]
   onChange: (value: string) => void
 }
 
-function FontChoices({ label, choices, value, listId, onChange }: FontChoicesProps) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const customValue = choices.some((choice) => choice.id === value) ? '' : value
+function FontChoices({ label, choices, value, localFonts, onChange }: FontChoicesProps) {
+  const [open, setOpen] = useState(false)
+  const [filterText, setFilterText] = useState<string | null>(null)
+  const comboRef = useRef<HTMLDivElement>(null)
+  const isPreset = choices.some((choice) => choice.id === value)
+  const customValue = isPreset ? '' : value
+  const query = (filterText ?? '').trim().toLowerCase()
+  const visibleFonts = query
+    ? localFonts.filter((family) => family.toLowerCase().includes(query))
+    : localFonts
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !comboRef.current?.contains(event.target)) {
+        setOpen(false)
+        setFilterText(null)
+      }
+    }
+    window.addEventListener('pointerdown', handlePointerDown)
+    return () => window.removeEventListener('pointerdown', handlePointerDown)
+  }, [open])
+
+  const commitText = (next: string): void => {
+    const trimmed = next.trim()
+    if (trimmed !== customValue) onChange(trimmed)
+    setFilterText(null)
+    setOpen(false)
+  }
 
   return (
     <div className="font-group-card" role="group" aria-label={label}>
@@ -57,28 +101,113 @@ function FontChoices({ label, choices, value, listId, onChange }: FontChoicesPro
             className={`font-tile${value === choice.id ? ' active' : ''}`}
             aria-pressed={value === choice.id}
             title={FONT_PRESETS.find((font) => font.id === choice.id)?.label}
-            onClick={() => onChange(choice.id)}
+            onClick={() => {
+              setFilterText(null)
+              setOpen(false)
+              onChange(choice.id)
+            }}
           >
             <span className="font-tile-aa" style={{ fontFamily: resolveFontStack(choice.id, 'ui') }} aria-hidden="true">Aa</span>
             <span className="font-tile-name">{choice.label}</span>
           </button>
         ))}
       </div>
-      <input
-        className="form-input font-custom-input"
-        aria-label={`自定义${label}`}
-        list={listId}
-        value={draft ?? customValue}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          if (draft !== null && draft !== customValue) onChange(draft)
-          setDraft(null)
-        }}
+      <div
+        className="font-combobox"
+        ref={comboRef}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur()
+          if (event.key === 'Escape' && open) {
+            event.preventDefault()
+            event.stopPropagation()
+            setOpen(false)
+            setFilterText(null)
+          }
         }}
-        placeholder="其他本机字体…"
-      />
+      >
+        <input
+          className="form-input font-custom-input font-combobox-input"
+          aria-label={`自定义${label}`}
+          value={filterText ?? customValue}
+          onFocus={() => {
+            setFilterText(null)
+            setOpen(true)
+          }}
+          onChange={(event) => {
+            setFilterText(event.target.value)
+            if (!open) setOpen(true)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commitText(event.currentTarget.value)
+            }
+          }}
+          placeholder="其他本机字体…"
+        />
+        <div className="font-combobox-actions">
+          {(customValue || filterText) && (
+            <button
+              type="button"
+              className="font-combobox-btn"
+              title="清除自定义字体"
+              aria-label="清除自定义字体"
+              onClick={() => {
+                setFilterText(null)
+                setOpen(false)
+                onChange('')
+              }}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="font-combobox-btn"
+            title="选择本机字体"
+            aria-label="展开字体列表"
+            aria-expanded={open}
+            onClick={() => {
+              setFilterText(null)
+              setOpen((prev) => !prev)
+            }}
+          >
+            <ChevronDown size={13} aria-hidden="true" />
+          </button>
+        </div>
+
+        {open && (
+          <div className="font-dropdown" role="listbox" aria-label={`${label}列表`}>
+            {visibleFonts.length === 0 ? (
+              <div className="font-dropdown-empty">
+                {localFonts.length === 0 ? '输入字体名后按 Enter 应用' : '无匹配字体'}
+              </div>
+            ) : (
+              visibleFonts.map((family) => {
+                const active = customValue === family
+                return (
+                  <button
+                    key={family}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`font-dropdown-item${active ? ' active' : ''}`}
+                    style={{ fontFamily: resolveFontStack(family, 'ui') }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setFilterText(null)
+                      setOpen(false)
+                      onChange(family)
+                    }}
+                  >
+                    <span className="font-dropdown-name">{family}</span>
+                    {active && <Check size={12} aria-hidden="true" />}
+                  </button>
+                )
+              })
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -88,8 +217,16 @@ const interfaceFonts = [{ id: '', label: '系统' }, { id: 'serif', label: '衬�
 
 export function AppearanceControls({ settings, onChange }: AppearanceControlsProps) {
   const [localFonts, setLocalFonts] = useState<string[]>([])
-  const listId = useId()
-  const { theme, paperBgPreset, accentColor, uiFontFamily, readerFontFamily, pdfLayoutMode, pdfFitWidth } = settings
+  const {
+    theme,
+    paperBgPreset,
+    accentColor,
+    uiFontFamily,
+    readerFontFamily,
+    pdfLayoutMode,
+    pdfFitWidth,
+    defaultMarkStyle
+  } = settings
   const palette = getPaperPalette(theme, paperBgPreset)
   const accent = computeAccentTokens(accentColor, theme)
   const uiStack = resolveFontStack(uiFontFamily, 'ui')
@@ -218,7 +355,7 @@ export function AppearanceControls({ settings, onChange }: AppearanceControlsPro
         ))}
       </div>
 
-      <div className="appearance-row" role="group" aria-label="PDF 排版">
+      <div className="appearance-row" role="group" aria-label="PDF 与笔记标记">
         <span className="appearance-row-label">PDF</span>
         <div className="segmented-control">
           {pdfLayoutOptions.map(({ value, label, icon: Icon }) => (
@@ -232,14 +369,26 @@ export function AppearanceControls({ settings, onChange }: AppearanceControlsPro
           <MoveHorizontal size={13} aria-hidden="true" />
           <span>适应宽度</span>
         </button>
+
+        <div className="segmented-control" title="新建划词笔记默认样式" style={{ marginLeft: 'auto' }}>
+          {markStyleOptions.map(({ value, label, icon: Icon }) => (
+            <button
+              key={value}
+              type="button"
+              className={`segmented-btn${defaultMarkStyle === value ? ' active' : ''}`}
+              aria-pressed={defaultMarkStyle === value}
+              onClick={() => onChange({ defaultMarkStyle: value })}
+            >
+              <Icon size={13} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
-      <datalist id={listId}>
-        {localFonts.map((family) => <option key={family} value={family} />)}
-      </datalist>
       <div className="font-group-grid">
-        <FontChoices label="正文字体" listId={listId} value={readerFontFamily} choices={readerFonts} onChange={(value) => onChange({ readerFontFamily: value })} />
-        <FontChoices label="界面字体" listId={listId} value={uiFontFamily} choices={interfaceFonts} onChange={(value) => onChange({ uiFontFamily: value })} />
+        <FontChoices label="正文字体" localFonts={localFonts} value={readerFontFamily} choices={readerFonts} onChange={(value) => onChange({ readerFontFamily: value })} />
+        <FontChoices label="界面字体" localFonts={localFonts} value={uiFontFamily} choices={interfaceFonts} onChange={(value) => onChange({ uiFontFamily: value })} />
       </div>
     </div>
   )

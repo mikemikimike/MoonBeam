@@ -23,6 +23,7 @@ const api: BanduApi = {
   chooseDocumentCover: (docId) => ipcRenderer.invoke('doc:choose-cover', docId),
   resetDocumentCover: (docId) => ipcRenderer.invoke('doc:reset-cover', docId),
   setDocumentFavorite: (docId, isFavorite) => ipcRenderer.invoke('doc:set-favorite', docId, isFavorite),
+  markDocumentOpened: (docId) => ipcRenderer.invoke('doc:mark-opened', docId),
   saveDocChunks: (docId: string, chunks: DocChunkInput[]) =>
     ipcRenderer.invoke('doc:save-chunks', docId, chunks),
   searchDocChunks: (docId: string, query: string, limit?: number) =>

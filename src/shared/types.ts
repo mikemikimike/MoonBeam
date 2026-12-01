@@ -1,8 +1,8 @@
 import type { PaperBgPreset } from './appearance'
 import type { CustomPrompts } from './defaultPrompts'
-import type { HighlightColor } from './highlightColors'
+import type { HighlightColor, NoteMarkStyle } from './highlightColors'
 
-export type { CustomPrompts, HighlightColor, PaperBgPreset }
+export type { CustomPrompts, HighlightColor, NoteMarkStyle, PaperBgPreset }
 
 export type DocFormat = 'pdf' | 'md' | 'docx' | 'txt'
 
@@ -71,6 +71,7 @@ export interface DocumentRecord {
   readingPercent: number | null
   isFavorite: boolean
   coverId: string | null
+  lastOpenedAt: number | null
   createdAt: number
   updatedAt: number
 }
@@ -111,6 +112,7 @@ export interface NoteRecord {
   quoteText: string | null
   imagePath: string | null
   highlightColor: HighlightColor
+  markStyle: NoteMarkStyle
   contentMd: string
   createdAt: number
   updatedAt: number
@@ -122,6 +124,7 @@ export interface CreateNoteInput {
   quoteText?: string | null
   imagePath?: string | null
   highlightColor?: HighlightColor
+  markStyle?: NoteMarkStyle
   contentMd: string
 }
 
@@ -129,6 +132,7 @@ export interface UpdateNoteInput {
   id: string
   contentMd?: string
   highlightColor?: HighlightColor
+  markStyle?: NoteMarkStyle
 }
 
 export interface SearchSource {
@@ -182,6 +186,7 @@ export interface AppSettings {
   uiFontFamily: string
   accentColor: string
   paperBgPreset: PaperBgPreset
+  defaultMarkStyle: NoteMarkStyle
   customPrompts: CustomPrompts
   temperature: number
   maxTokens: number | null
@@ -214,6 +219,7 @@ export interface AppSettingsUpdate {
   uiFontFamily?: string
   accentColor?: string
   paperBgPreset?: PaperBgPreset
+  defaultMarkStyle?: NoteMarkStyle
   customPrompts?: Partial<CustomPrompts>
   temperature?: number
   maxTokens?: number | null
@@ -273,6 +279,7 @@ export interface BanduApi {
   chooseDocumentCover: (docId: string) => Promise<string | null>
   resetDocumentCover: (docId: string) => Promise<void>
   setDocumentFavorite: (docId: string, isFavorite: boolean) => Promise<void>
+  markDocumentOpened: (docId: string) => Promise<number>
   saveDocChunks: (docId: string, chunks: DocChunkInput[]) => Promise<void>
   searchDocChunks: (docId: string, query: string, limit?: number) => Promise<DocChunk[]>
   updateScrollPos: (docId: string, scrollPos: number, pdfPage?: number, readingPercent?: number) => Promise<void>

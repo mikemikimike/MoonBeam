@@ -413,7 +413,9 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
           return note.anchor.rects.map((r, idx) => (
             <div
               key={`${note.id}-${idx}`}
-              className={`pdf-hl-box hl-${note.highlightColor || 'amber'} ${
+              className={`pdf-hl-box hl-${note.highlightColor || 'amber'} style-${
+                note.markStyle || 'highlight'
+              } ${
                 note.imagePath ? 'is-capture' : ''
               } ${flashNoteId === note.id ? 'flash' : ''}`}
               style={{
@@ -724,8 +726,12 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
         return
       }
       const shell = pageShellsRef.current.get(clamped)
-      if (shell) {
-        shell.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const stage = stageRef.current
+      if (shell && stage) {
+        const stageRect = stage.getBoundingClientRect()
+        const shellRect = shell.getBoundingClientRect()
+        const desiredTop = Math.max(0, shellRect.top - stageRect.top + stage.scrollTop - 16)
+        stage.scrollTo({ top: desiredTop, behavior: 'smooth' })
       }
     },
     [layoutMode, onCurrentPageChange, pagesMeta.length, saveScroll]
@@ -757,14 +763,27 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
   // Jump requests survive loading but must not replay when the layout changes.
   useEffect(() => {
     if (!pagesReady || !jumpTarget || jumpTarget.anchor.kind !== 'pdf') return
-    goToPageRef.current(jumpTarget.anchor.pageNumber)
+    const pdfAnchor = jumpTarget.anchor
+    const firstRect = pdfAnchor.rects[0]
+    const stage = stageRef.current
+    const shell = pageShellsRef.current.get(pdfAnchor.pageNumber)
+    if (layoutMode === 'scroll' && stage && shell && firstRect) {
+      const stageRect = stage.getBoundingClientRect()
+      const shellRect = shell.getBoundingClientRect()
+      const boxCenterY =
+        shellRect.top - stageRect.top + stage.scrollTop + (firstRect.y + firstRect.h / 2) * shellRect.height
+      const desiredTop = Math.max(0, boxCenterY - stage.clientHeight * 0.45)
+      stage.scrollTo({ top: desiredTop, behavior: 'smooth' })
+    } else {
+      goToPageRef.current(pdfAnchor.pageNumber)
+    }
     if (jumpTarget.noteId) {
       setFlashNoteId(jumpTarget.noteId)
       const timer = window.setTimeout(() => setFlashNoteId(null), 1800)
       return () => window.clearTimeout(timer)
     }
     return undefined
-  }, [jumpTarget, pagesReady])
+  }, [jumpTarget, layoutMode, pagesReady])
 
   useEffect(() => {
     if (pagesReady && pageJumpRequest) goToPageRef.current(pageJumpRequest.page)

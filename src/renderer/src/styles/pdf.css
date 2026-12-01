@@ -104,6 +104,37 @@
   border: 2px solid var(--accent);
 }
 
+/* Underline style for PDF line boxes */
+.pdf-hl-box.style-underline:not(.is-capture) {
+  background: transparent;
+  border-radius: 0;
+  border-bottom: 2px solid var(--ul-amber);
+}
+.pdf-hl-box.style-underline.hl-amber:not(.is-capture) {
+  border-bottom-color: var(--ul-amber);
+}
+.pdf-hl-box.style-underline.hl-green:not(.is-capture) {
+  border-bottom-color: var(--ul-green);
+}
+.pdf-hl-box.style-underline.hl-blue:not(.is-capture) {
+  border-bottom-color: var(--ul-blue);
+}
+.pdf-hl-box.style-underline.hl-rose:not(.is-capture) {
+  border-bottom-color: var(--ul-rose);
+}
+.pdf-hl-box.style-underline.hl-purple:not(.is-capture) {
+  border-bottom-color: var(--ul-purple);
+}
+.pdf-hl-box.style-underline.hl-teal:not(.is-capture) {
+  border-bottom-color: var(--ul-teal);
+}
+.pdf-hl-box.style-underline.hl-orange:not(.is-capture) {
+  border-bottom-color: var(--ul-orange);
+}
+.pdf-hl-box.style-underline.hl-gray:not(.is-capture) {
+  border-bottom-color: var(--ul-gray);
+}
+
 .pdf-hl-box.flash {
   animation: pdfBoxFlash 1.7s ease-out;
 }

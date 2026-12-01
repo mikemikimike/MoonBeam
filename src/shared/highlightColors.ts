@@ -1,3 +1,5 @@
+export type NoteMarkStyle = 'highlight' | 'underline'
+
 export type HighlightColor =
   | 'amber'
   | 'green'

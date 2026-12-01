@@ -16,6 +16,7 @@ import type {
   DocumentRecord,
   HighlightColor,
   ImportResult,
+  NoteMarkStyle,
   NoteRecord,
   ReadingPosition,
   TocItem
@@ -122,7 +123,13 @@ export const App: React.FC = () => {
   const hoverCloseTimerRef = useRef<number | null>(null)
   const dragCounterRef = useRef(0)
   const activeDocIdRef = useRef<string | null>(null)
+  const docsRef = useRef<DocumentRecord[]>([])
   const navigationRef = useRef(0)
+  const readerMainRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    docsRef.current = docs
+  }, [docs])
 
   const handleNoteHoverStart = useCallback((noteId: string, rect: DOMRect) => {
     if (hoverCloseTimerRef.current) {
@@ -221,7 +228,24 @@ export const App: React.FC = () => {
       const navigation = ++navigationRef.current
       activeDocIdRef.current = doc.id
       resetReader()
-      setActiveDoc(doc)
+      const freshDoc = docsRef.current.find((d) => d.id === doc.id) ?? doc
+      const openedAt = Date.now()
+      const openedDoc: DocumentRecord = { ...freshDoc, lastOpenedAt: openedAt }
+      setActiveDoc(openedDoc)
+      setDocs((prev) => prev.map((d) => (d.id === doc.id ? { ...d, lastOpenedAt: openedAt } : d)))
+
+      void window.api
+        .markDocumentOpened(doc.id)
+        .then((persistedTs) => {
+          setDocs((prev) =>
+            prev.map((d) => (d.id === doc.id ? { ...d, lastOpenedAt: persistedTs } : d))
+          )
+          setActiveDoc((cur) =>
+            cur && cur.id === doc.id ? { ...cur, lastOpenedAt: persistedTs } : cur
+          )
+        })
+        .catch(() => undefined)
+
       try {
         const [noteList, chatList] = await Promise.all([
           window.api.listNotes(doc.id),
@@ -358,9 +382,37 @@ export const App: React.FC = () => {
       lastPdfPage: pdfPage ?? doc.lastPdfPage,
       readingPercent
     } : doc))
+    setActiveDoc((current) => current && current.id === activeDocId ? {
+      ...current,
+      updatedAt,
+      lastScrollPos: scrollPos,
+      lastPdfPage: pdfPage ?? current.lastPdfPage,
+      readingPercent
+    } : current)
     void window.api.updateScrollPos(activeDocId, scrollPos, pdfPage, readingPercent)
       .catch(() => showToast('无法保存阅读位置'))
   }, [activeDocId, showToast])
+
+  const handleToggleFavorite = useCallback(
+    async (docId: string, nextFavorite?: boolean) => {
+      const targetDoc =
+        docsRef.current.find((d) => d.id === docId) ??
+        (activeDocIdRef.current === docId ? activeDoc : null)
+      const isFavorite = nextFavorite ?? !(targetDoc?.isFavorite ?? false)
+      setDocs((prev) => prev.map((d) => (d.id === docId ? { ...d, isFavorite } : d)))
+      setActiveDoc((cur) => (cur && cur.id === docId ? { ...cur, isFavorite } : cur))
+      try {
+        await window.api.setDocumentFavorite(docId, isFavorite)
+        showToast(isFavorite ? '已添加到收藏' : '已取消收藏')
+      } catch {
+        const rollback = !isFavorite
+        setDocs((prev) => prev.map((d) => (d.id === docId ? { ...d, isFavorite: rollback } : d)))
+        setActiveDoc((cur) => (cur && cur.id === docId ? { ...cur, isFavorite: rollback } : cur))
+        showToast('无法更新收藏')
+      }
+    },
+    [activeDoc, showToast]
+  )
 
   const handleParsed = useCallback(
     (docId: string, parsedToc: TocItem[], parsedChunks: DocChunkInput[]) => {
@@ -386,6 +438,7 @@ export const App: React.FC = () => {
       quoteText: string | null
       imagePath: string | null
       highlightColor: HighlightColor
+      markStyle?: NoteMarkStyle
       contentMd: string
     }) => {
       if (!activeDoc) return
@@ -395,17 +448,21 @@ export const App: React.FC = () => {
         quoteText: params.quoteText,
         imagePath: params.imagePath,
         highlightColor: params.highlightColor,
+        markStyle: params.markStyle ?? effectiveSettings.defaultMarkStyle,
         contentMd: params.contentMd
       })
       setNotes((prev) => [created, ...prev])
       setFocusedNoteId(created.id)
       showToast('已保存到笔记')
     },
-    [activeDoc, showToast]
+    [activeDoc, effectiveSettings.defaultMarkStyle, showToast]
   )
 
   const handleUpdateNote = useCallback(
-    async (id: string, patch: { contentMd?: string; highlightColor?: HighlightColor }) => {
+    async (
+      id: string,
+      patch: { contentMd?: string; highlightColor?: HighlightColor; markStyle?: NoteMarkStyle }
+    ) => {
       const updated = await window.api.updateNote({ id, ...patch })
       setNotes((prev) => prev.map((n) => (n.id === id ? updated : n)))
     },
@@ -465,6 +522,46 @@ export const App: React.FC = () => {
     }
     saveQuickAppearance({ pdfFitWidth: next })
   }
+
+  const applyZoom = useCallback(
+    (next: number) => {
+      if (activeDoc?.format === 'pdf') {
+        if (effectiveSettings.pdfFitWidth) {
+          saveQuickAppearance({ pdfFitWidth: false })
+        }
+        setPdfZoom(next)
+      } else {
+        setFlowZoom(next)
+      }
+    },
+    [activeDoc?.format, effectiveSettings.pdfFitWidth, saveQuickAppearance]
+  )
+
+  // Ctrl + Mouse Wheel zoom in reading viewport (#11)
+  useEffect(() => {
+    const el = readerMainRef.current
+    if (!el || !activeDoc) return
+    const isPdfDoc = activeDoc.format === 'pdf'
+    const minZoom = isPdfDoc ? 0.6 : 0.75
+    const maxZoom = isPdfDoc ? 2.4 : 1.65
+    const step = isPdfDoc ? 0.15 : 0.1
+
+    const onWheel = (e: WheelEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return
+      e.preventDefault()
+      const currentZoom = isPdfDoc
+        ? effectiveSettings.pdfFitWidth && pdfFitZoom !== null
+          ? pdfFitZoom
+          : pdfZoom
+        : flowZoom
+      const direction = e.deltaY < 0 ? 1 : -1
+      const next = Math.min(maxZoom, Math.max(minZoom, Number((currentZoom + direction * step).toFixed(2))))
+      applyZoom(next)
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [activeDoc, applyZoom, effectiveSettings.pdfFitWidth, flowZoom, pdfFitZoom, pdfZoom])
 
   const closeSettings = useCallback(() => {
     setPreviewAppearance(null)
@@ -596,18 +693,12 @@ export const App: React.FC = () => {
           onToggleRight={() => setRightOpen((v) => !v)}
           onImport={() => void handleImportDialog()}
           onToggleTheme={() => saveQuickAppearance({ theme: effectiveSettings.theme === 'light' ? 'dark' : 'light' })}
+          onToggleFavorite={() => {
+            if (activeDoc) void handleToggleFavorite(activeDoc.id)
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           onToggleFullscreen={() => void window.api.toggleFullscreen()}
-          onZoomChange={(next) => {
-            if (isPdf) {
-              if (effectiveSettings.pdfFitWidth) {
-                saveQuickAppearance({ pdfFitWidth: false })
-              }
-              setPdfZoom(next)
-            } else {
-              setFlowZoom(next)
-            }
-          }}
+          onZoomChange={applyZoom}
           onTogglePdfFitWidth={handleTogglePdfFitWidth}
           onPdfJumpPage={(page) => setPdfPageJump({ page, nonce: Date.now() })}
           onToggleCaptureMode={() => setCaptureMode((v) => !v)}
@@ -638,6 +729,7 @@ export const App: React.FC = () => {
           }}
           onFavoriteChange={(docId, isFavorite) => {
             setDocs((previous) => previous.map((doc) => doc.id === docId ? { ...doc, isFavorite } : doc))
+            setActiveDoc((cur) => (cur && cur.id === docId ? { ...cur, isFavorite } : cur))
           }}
         />
       ) : (
@@ -654,6 +746,7 @@ export const App: React.FC = () => {
             onSelectDoc={(doc) => void openDoc(doc)}
             onImport={() => void handleImportDialog()}
             onDeleteDoc={(docId) => void handleDeleteDoc(docId)}
+            onToggleFavorite={(docId, nextFavorite) => void handleToggleFavorite(docId, nextFavorite)}
             onJumpToToc={(item) => {
               if (activeDoc?.format === 'pdf' && item.pageNumber) {
                 setPdfPageJump({ page: item.pageNumber, nonce: Date.now() })
@@ -667,7 +760,7 @@ export const App: React.FC = () => {
             }}
           />
 
-          <main style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
+          <main ref={readerMainRef} style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
             {activeDoc.format === 'pdf' ? (
               <PdfReader
                 key={activeDoc.id}
@@ -777,6 +870,7 @@ export const App: React.FC = () => {
           docTitle={activeDoc.title}
           outlineMd={activeDoc.outlineMd}
           customPrompts={settings.customPrompts}
+          defaultMarkStyle={effectiveSettings.defaultMarkStyle}
           selection={selection}
           onClose={() => setSelection(null)}
           onSaveNote={handleSaveNote}

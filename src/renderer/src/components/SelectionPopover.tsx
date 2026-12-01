@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { BookmarkPlus, PanelRight, Send, Square } from 'lucide-react'
+import { BookmarkPlus, Highlighter, PanelRight, Send, Square, Underline } from 'lucide-react'
 import { HIGHLIGHT_COLORS } from '../../../shared/highlightColors'
-import type { CustomPrompts, DocumentAnchor, HighlightColor } from '../../../shared/types'
+import type { CustomPrompts, DocumentAnchor, HighlightColor, NoteMarkStyle } from '../../../shared/types'
 import {
   buildExplainMessages,
   buildPopoverFollowupMessages,
@@ -32,6 +32,7 @@ interface SelectionPopoverProps {
   docTitle: string
   outlineMd: string | null
   customPrompts: CustomPrompts
+  defaultMarkStyle: NoteMarkStyle
   selection: PopoverSelectionPayload
   onClose: () => void
   onSaveNote: (params: {
@@ -39,6 +40,7 @@ interface SelectionPopoverProps {
     quoteText: string | null
     imagePath: string | null
     highlightColor: HighlightColor
+    markStyle: NoteMarkStyle
     contentMd: string
   }) => Promise<void>
   onMoveToSidebar: (params: {
@@ -55,6 +57,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
   docTitle,
   outlineMd,
   customPrompts,
+  defaultMarkStyle,
   selection,
   onClose,
   onSaveNote,
@@ -73,6 +76,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
   const [followUpInput, setFollowUpInput] = useState('')
   const [noteInput, setNoteInput] = useState('')
   const [hlColor, setHlColor] = useState<HighlightColor>('amber')
+  const [markStyle, setMarkStyle] = useState<NoteMarkStyle>(defaultMarkStyle)
   const [savedNotice, setSavedNotice] = useState(false)
   const [pos, setPos] = useState<{ left: number; top: number }>({
     left: selection.rect.left,
@@ -88,6 +92,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
     setIsStreaming(false)
     setErrorMsg(null)
     setFollowUpInput('')
+    setMarkStyle(defaultMarkStyle)
     setNoteInput('')
     setSavedNotice(false)
 
@@ -287,6 +292,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
       quoteText: selection.quote || null,
       imagePath: selection.imagePath ?? null,
       highlightColor: hlColor,
+      markStyle,
       contentMd: buildNoteDigest()
     })
     setSavedNotice(true)
@@ -298,6 +304,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
       quoteText: selection.quote || null,
       imagePath: selection.imagePath ?? null,
       highlightColor: hlColor,
+      markStyle,
       contentMd: noteInput.trim() || '（高亮摘录）'
     })
     onClose()
@@ -482,16 +489,40 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
           </div>
 
           <div className="popover-card-footer">
-            <div className="color-dots" title="选择高亮颜色">
-              {HIGHLIGHT_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  className={`color-dot ${c.id} ${hlColor === c.id ? 'selected' : ''}`}
-                  onClick={() => setHlColor(c.id)}
-                  title={c.label}
-                  aria-label={c.label}
-                />
-              ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="color-dots" title="选择标记颜色">
+                {HIGHLIGHT_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    className={`color-dot ${c.id} ${hlColor === c.id ? 'selected' : ''}`}
+                    onClick={() => setHlColor(c.id)}
+                    title={c.label}
+                    aria-label={c.label}
+                  />
+                ))}
+              </div>
+              {selection.kind === 'text' && (
+                <div className="mark-style-toggle" title="标记样式">
+                  <button
+                    type="button"
+                    className={`mark-style-btn ${markStyle === 'highlight' ? 'active' : ''}`}
+                    onClick={() => setMarkStyle('highlight')}
+                    title="荧光高亮"
+                    aria-label="荧光高亮"
+                  >
+                    <Highlighter size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`mark-style-btn ${markStyle === 'underline' ? 'active' : ''}`}
+                    onClick={() => setMarkStyle('underline')}
+                    title="下划线"
+                    aria-label="下划线"
+                  >
+                    <Underline size={12} />
+                  </button>
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -540,16 +571,40 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
             }}
           />
           <div className="popover-card-footer">
-            <div className="color-dots" title="选择高亮颜色">
-              {HIGHLIGHT_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  className={`color-dot ${c.id} ${hlColor === c.id ? 'selected' : ''}`}
-                  onClick={() => setHlColor(c.id)}
-                  title={c.label}
-                  aria-label={c.label}
-                />
-              ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="color-dots" title="选择标记颜色">
+                {HIGHLIGHT_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    className={`color-dot ${c.id} ${hlColor === c.id ? 'selected' : ''}`}
+                    onClick={() => setHlColor(c.id)}
+                    title={c.label}
+                    aria-label={c.label}
+                  />
+                ))}
+              </div>
+              {selection.kind === 'text' && (
+                <div className="mark-style-toggle" title="标记样式">
+                  <button
+                    type="button"
+                    className={`mark-style-btn ${markStyle === 'highlight' ? 'active' : ''}`}
+                    onClick={() => setMarkStyle('highlight')}
+                    title="荧光高亮"
+                    aria-label="荧光高亮"
+                  >
+                    <Highlighter size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`mark-style-btn ${markStyle === 'underline' ? 'active' : ''}`}
+                    onClick={() => setMarkStyle('underline')}
+                    title="下划线"
+                    aria-label="下划线"
+                  >
+                    <Underline size={12} />
+                  </button>
+                </div>
+              )}
             </div>
             <button className="btn-primary btn-sm" onClick={() => void handleSaveManualNote()}>
               保存

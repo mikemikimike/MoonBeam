@@ -531,10 +531,18 @@
 }
 
 .book-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding-right: 32px;
   font-size: clamp(14px, 1.23vw, 19px);
   font-weight: 700;
   line-height: var(--book-card-title-line);
+}
+
+.book-card-fav-icon {
+  color: var(--shelf-accent);
+  flex-shrink: 0;
 }
 
 .book-card-format,
