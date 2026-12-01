@@ -137,7 +137,7 @@ flowchart LR
 
 ### Download or Build (`Windows 10/11`, `Node.js >= 22`)
 
-- Download **`MoonBeam Setup 1.0.2.exe`** or **`MoonBeam-1.0.2-Portable.exe`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
+- Download **`MoonBeam Setup 1.0.2.exe`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
 - Or build from source:
 
 ```bash
@@ -147,7 +147,7 @@ npm install
 npm run dev        # Development mode
 npm run typecheck  # Typecheck
 npm test           # Smoke tests
-npm run build:win  # Build Windows installer & portable .exe into dist/
+npm run build:win  # Build Windows installer into dist/
 ```
 
 Local data directory: `%APPDATA%\MoonBeam\` (`library.db`, `settings.json`, `files/`, `captures/`, `exports/`). Released under the MIT License.

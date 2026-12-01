@@ -137,7 +137,7 @@ flowchart LR
 
 ### 直接安装或源码构建（`Windows 10/11`，`Node.js >= 22`）
 
-- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.2.exe`** 或便携版 **`MoonBeam-1.0.2-Portable.exe`**。
+- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.2.exe`**。
 - 或从源码运行打包：
 
 ```bash
@@ -147,7 +147,7 @@ npm install
 npm run dev        # 启动开发模式
 npm run typecheck  # 类型检查
 npm test           # 冒烟测试
-npm run build:win  # 打包安装版与便携版至 dist/
+npm run build:win  # 打包 Windows 安装版至 dist/
 ```
 
 本地数据目录位于 `%APPDATA%\MoonBeam\`（包含 `library.db`、`settings.json`、`files/`、`captures/`、`exports/`）。基于 MIT 协议开源。
