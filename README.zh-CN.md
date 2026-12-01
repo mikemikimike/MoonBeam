@@ -5,7 +5,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Version-v1.0.1-2f5e4e?style=flat-square" alt="Version" />
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-2f5e4e?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Ubuntu%2022%2F24%2F26-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
@@ -101,13 +101,13 @@ flowchart LR
 
 ## 四、核心能力与设计特点
 
-| 核心能力 | 具体体现与用户价值 |
-| :--- | :--- |
-| **克制的无干扰阅读界面** | 默认收起复杂面板，提供同帧切换的日间暖纸与夜间暗纸、自绘一体化顶栏、KaTeX 公式排版与连续/单页 PDF 模式。 |
-| **零摩擦的上下文提问** | 划词微气泡 + 自动分级上下文 + `Alt + 拖拽` 框选识图，将单次求助成本降到最低，实现“指哪问哪”。 |
-| **速度、质量与费用兼顾** | 双模型分流将轻量模型用于瞬时译词，主力/多模态模型用于公式拆解与导读总结，省 Token 且高响应。 |
-| **多格式统一底座与闭环笔记** | `.pdf`、`.md`、`.docx`、`.txt` 共用同一套脉络导读、问答与双向锚定笔记体系，支持导出 `.md` 备份。 |
-| **桌面端本地隐私与毫秒检索** | 基于 Electron + `node:sqlite` FTS5 全文检索 + Windows DPAPI（`safeStorage`）系统级加密存储 API Key，支持最小化至系统托盘。 |
+| 核心能力                     | 具体体现与用户价值                                                                                                                                        |
+| :--------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **克制的无干扰阅读界面**     | 默认收起复杂面板，提供同帧切换的日间暖纸与夜间暗纸、自绘一体化顶栏、KaTeX 公式排版与连续/单页 PDF 模式。                                                  |
+| **零摩擦的上下文提问**       | 划词微气泡 + 自动分级上下文 + `Alt + 拖拽` 框选识图，将单次求助成本降到最低，实现“指哪问哪”。                                                             |
+| **速度、质量与费用兼顾**     | 双模型分流将轻量模型用于瞬时译词，主力/多模态模型用于公式拆解与导读总结，省 Token 且高响应。                                                              |
+| **多格式统一底座与闭环笔记** | `.pdf`、`.md`、`.docx`、`.txt` 共用同一套脉络导读、问答与双向锚定笔记体系，支持导出 `.md` 备份。                                                          |
+| **桌面端本地隐私与毫秒检索** | 基于 Electron + `node:sqlite` FTS5 全文检索 + 系统级加密存储（`safeStorage`：Windows DPAPI / Linux Secret Service）保存 API Key，支持可选系统托盘最小化。 |
 
 <p align="center">
   <img src="./docs/screenshots/05-settings.png" alt="MoonBeam 模型预设与参数设置界面" width="90%" /><br />
@@ -126,28 +126,35 @@ flowchart LR
 
 ## 六、快捷键、下载与本地构建
 
-| 快捷键 | 功能 |
-| :--- | :--- |
-| `Ctrl + B` | 切换左侧抽屉（全文导读与本地文档库） |
-| `Ctrl + L` | 切换右侧抽屉（问答面板与笔记列表） |
-| `Ctrl + O` | 导入本地文档（支持 `.pdf` / `.md` / `.docx` / `.txt`） |
-| `Alt + 鼠标拖拽` | 框选区域进行翻译或解释 |
-| `F11` | 切换全屏专注阅读 |
-| `Esc` | 关闭设置、悬浮窗、悬停笔记或退出框选模式 |
+| 快捷键           | 功能                                                   |
+| :--------------- | :----------------------------------------------------- |
+| `Ctrl + B`       | 切换左侧抽屉（全文导读与本地文档库）                   |
+| `Ctrl + L`       | 切换右侧抽屉（问答面板与笔记列表）                     |
+| `Ctrl + O`       | 导入本地文档（支持 `.pdf` / `.md` / `.docx` / `.txt`） |
+| `Alt + 鼠标拖拽` | 框选区域进行翻译或解释                                 |
+| `F11`            | 切换全屏专注阅读                                       |
+| `Esc`            | 关闭设置、悬浮窗、悬停笔记或退出框选模式               |
 
-### 直接安装或源码构建（`Windows 10/11`，`Node.js >= 22`）
+### 直接安装或源码构建（`Windows 10/11` / `Ubuntu 22.04 / 24.04 / 26.04`，`Node.js >= 22`）
 
-- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.1.exe`** 或便携版 **`MoonBeam-1.0.1-Portable.exe`**。
+- **Windows**：前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.1.exe`** 或便携版 **`MoonBeam-1.0.1-Portable.exe`**。
+- **Linux（Ubuntu 22.04 / 24.04 / 26.04 `amd64`）**：执行 `sudo apt install ./moonbeam_1.0.1_amd64.deb` 安装（如需彻底卸载系统配置可使用 `sudo apt purge moonbeam`）。
 - 或从源码运行打包：
 
 ```bash
 git clone https://github.com/yelle233/MoonBeam.git
 cd MoonBeam
 npm install
-npm run dev        # 启动开发模式
-npm run typecheck  # 类型检查
-npm test           # 冒烟测试
-npm run build:win  # 打包安装版与便携版至 dist/
+npm run dev          # 启动开发模式
+npm run typecheck    # 类型检查
+npm test             # 冒烟测试
+npm run build:win    # 打包 Windows 安装版与便携版至 dist/
+npm run build:linux  # 打包 Linux .deb 安装包至 dist/
 ```
 
-本地数据目录位于 `%APPDATA%\MoonBeam\`（包含 `library.db`、`settings.json`、`files/`、`captures/`、`exports/`）。基于 MIT 协议开源。
+Linux 使用说明：
+- 本地数据目录位于 `~/.config/MoonBeam/`（Windows 为 `%APPDATA%\MoonBeam\`），包含 `library.db`、`settings.json`、`files/`、`captures/`、`exports/`（可通过环境变量 `MOONBEAM_DATA_DIR` 自定义）。
+- Linux 下点击关闭默认直接退出程序（支持最小化到系统 Dock；如需关闭时缩进系统托盘，可在「设置」中切换）。
+- 若桌面窗口管理器占用了 `Alt + 拖拽` 移动窗口，可直接点击顶栏「框选识别」按钮进入框选截图模式；如需在 Wayland 下开启原生缩放，可附加环境变量 `ELECTRON_OZONE_PLATFORM_HINT=auto`。
+
+基于 MIT 协议开源。

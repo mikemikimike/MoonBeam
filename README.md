@@ -5,7 +5,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Version-v1.0.1-2f5e4e?style=flat-square" alt="Version" />
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-2f5e4e?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Ubuntu%2022%2F24%2F26-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
@@ -101,13 +101,13 @@ flowchart LR
 
 ## Key Capabilities
 
-| Capability | Design & Benefit |
-| :--- | :--- |
-| **Distraction-Free Paper-First Workspace** | Drawers collapsed by default, frameless titlebar, synchronized light and dark warm-paper themes, KaTeX math, and dual PDF layout modes (scroll / paged). |
-| **Zero-Friction Context Asking** | Micro-popover + tiered context assembly + `Alt + Drag` region capture lets you point and ask wherever a doubt appears. |
-| **Balanced Speed, Quality & Cost** | Dual-model routing pairs a fast model for instant word translation with a flagship or vision model for derivations, outlines, and screenshots. |
-| **Unified Multi-Format Base & Anchored Notes** | `.pdf`, `.md`, `.docx`, and `.txt` share one outline, Q&A, and anchored note workflow with one-click `.md` export. |
-| **Local-First Privacy & Desktop Performance** | Built on Electron + `node:sqlite` FTS5 full-text search + Windows DPAPI (`safeStorage`) key encryption, with system tray minimization. |
+| Capability                                     | Design & Benefit                                                                                                                                                                  |
+| :--------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Distraction-Free Paper-First Workspace**     | Drawers collapsed by default, frameless titlebar, synchronized light and dark warm-paper themes, KaTeX math, and dual PDF layout modes (scroll / paged).                          |
+| **Zero-Friction Context Asking**               | Micro-popover + tiered context assembly + `Alt + Drag` region capture lets you point and ask wherever a doubt appears.                                                            |
+| **Balanced Speed, Quality & Cost**             | Dual-model routing pairs a fast model for instant word translation with a flagship or vision model for derivations, outlines, and screenshots.                                    |
+| **Unified Multi-Format Base & Anchored Notes** | `.pdf`, `.md`, `.docx`, and `.txt` share one outline, Q&A, and anchored note workflow with one-click `.md` export.                                                                |
+| **Local-First Privacy & Desktop Performance**  | Built on Electron + `node:sqlite` FTS5 full-text search + OS-native key encryption (`safeStorage`: Windows DPAPI / Linux Secret Service), with optional system tray minimization. |
 
 <p align="center">
   <img src="./docs/screenshots/05-settings.png" alt="MoonBeam Settings & Model Presets" width="90%" /><br />
@@ -126,28 +126,35 @@ flowchart LR
 
 ## Shortcuts, Download & Build
 
-| Shortcut | Action |
-| :--- | :--- |
-| `Ctrl + B` | Toggle Left Drawer (Outline & Library) |
-| `Ctrl + L` | Toggle Right Drawer (Q&A & Notes) |
-| `Ctrl + O` | Import local document(s) (`PDF` / `MD` / `DOCX` / `TXT`) |
-| `Alt + Drag` | Capture a region to translate or explain |
-| `F11` | Toggle fullscreen distraction-free reading |
-| `Esc` | Close settings, popover, hover preview, or capture mode |
+| Shortcut     | Action                                                   |
+| :----------- | :------------------------------------------------------- |
+| `Ctrl + B`   | Toggle Left Drawer (Outline & Library)                   |
+| `Ctrl + L`   | Toggle Right Drawer (Q&A & Notes)                        |
+| `Ctrl + O`   | Import local document(s) (`PDF` / `MD` / `DOCX` / `TXT`) |
+| `Alt + Drag` | Capture a region to translate or explain                 |
+| `F11`        | Toggle fullscreen distraction-free reading               |
+| `Esc`        | Close settings, popover, hover preview, or capture mode  |
 
-### Download or Build (`Windows 10/11`, `Node.js >= 22`)
+### Download or Build (`Windows 10/11` & `Ubuntu 22.04 / 24.04 / 26.04`, `Node.js >= 22`)
 
-- Download **`MoonBeam Setup 1.0.1.exe`** or **`MoonBeam-1.0.1-Portable.exe`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
+- **Windows**: Download **`MoonBeam Setup 1.0.1.exe`** or **`MoonBeam-1.0.1-Portable.exe`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
+- **Linux (Ubuntu 22.04 / 24.04 / 26.04 `amd64`)**: Install the `.deb` package via `sudo apt install ./moonbeam_1.0.1_amd64.deb` (and clean removal via `sudo apt purge moonbeam`).
 - Or build from source:
 
 ```bash
 git clone https://github.com/yelle233/MoonBeam.git
 cd MoonBeam
 npm install
-npm run dev        # Development mode
-npm run typecheck  # Typecheck
-npm test           # Smoke tests
-npm run build:win  # Build Windows installer & portable .exe into dist/
+npm run dev          # Development mode
+npm run typecheck    # Typecheck
+npm test             # Smoke tests
+npm run build:win    # Build Windows installer & portable .exe into dist/
+npm run build:linux  # Build Linux .deb package into dist/
 ```
 
-Local data directory: `%APPDATA%\MoonBeam\` (`library.db`, `settings.json`, `files/`, `captures/`, `exports/`). Released under the MIT License.
+Notes for Linux:
+- Local data directory is `~/.config/MoonBeam/` (`%APPDATA%\MoonBeam\` on Windows), containing `library.db`, `settings.json`, `files/`, `captures/`, and `exports/` (overridable via `MOONBEAM_DATA_DIR`).
+- Closing the main window exits by default on Linux (can be switched to system tray in **Settings**).
+- If your window manager reserves `Alt + Drag` for moving windows, click **框选识别** in the top bar for region capture. Native Wayland scaling can optionally be enabled via `ELECTRON_OZONE_PLATFORM_HINT=auto`.
+
+Released under the MIT License.
