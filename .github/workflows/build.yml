@@ -43,8 +43,15 @@ jobs:
           echo "Testing artifact: $DEB_FILE"
           for tag in 22.04 24.04 26.04; do
             echo "=== Testing ubuntu:$tag ==="
-            docker run --rm -v "${{ github.workspace }}/dist:/dist:ro" "ubuntu:$tag" bash -e -c '
+            docker run --rm \
+              -v "${{ github.workspace }}/dist:/dist:ro" \
+              -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/runner-ca.crt:ro \
+              "ubuntu:$tag" bash -e -c '
               export DEBIAN_FRONTEND=noninteractive
+              for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+                [ -f "$f" ] && sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g" "$f"
+              done
+              printf "Acquire::https::CaInfo \"/etc/ssl/runner-ca.crt\";\nAcquire::Retries \"5\";\nAcquire::https::Timeout \"20\";\n" > /etc/apt/apt.conf.d/99ci-https
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends apparmor >/dev/null
               apt-get install -y -qq --no-install-recommends "/dist/$(basename "'"$DEB_FILE"'")"
