@@ -63,6 +63,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 }
 
 export const App: React.FC = () => {
+  const isMac = typeof window !== 'undefined' && window.api?.platform === 'darwin'
   const [docs, setDocs] = useState<DocumentRecord[]>([])
   const [libraryLoading, setLibraryLoading] = useState(true)
   const [shelfView, setShelfView] = useState<BookshelfView>('all')
@@ -337,6 +338,9 @@ export const App: React.FC = () => {
     const unsubImport = window.api.onTriggerImport(() => {
       void handleImportDialog()
     })
+    const unsubSettings = window.api.onOpenSettings(() => {
+      setSettingsOpen(true)
+    })
 
     return () => {
       cancelled = true
@@ -344,6 +348,7 @@ export const App: React.FC = () => {
       unsubFs()
       unsubMax()
       unsubImport()
+      unsubSettings()
     }
   }, [handleImportDialog, openDoc, refreshLibrary, showToast])
 
@@ -571,14 +576,16 @@ export const App: React.FC = () => {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.ctrlKey && e.key.toLowerCase() === 'b') {
+      const mod = isMac ? e.metaKey : e.ctrlKey
+      const key = e.key.toLowerCase()
+      if (mod && key === 'b') {
         e.preventDefault()
         if (activeDoc) setLeftOpen((v) => !v)
         else setShelfSidebarExpanded((expanded) => !expanded)
-      } else if (activeDoc && e.ctrlKey && e.key.toLowerCase() === 'l') {
+      } else if (activeDoc && mod && key === 'l') {
         e.preventDefault()
         setRightOpen((v) => !v)
-      } else if (e.ctrlKey && e.key.toLowerCase() === 'o') {
+      } else if (!isMac && mod && key === 'o') {
         e.preventDefault()
         void handleImportDialog()
       } else if (e.key === 'F11') {
@@ -598,9 +605,9 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeDoc, captureMode, closeSettings, handleImportDialog, hoveredNote, selection, settingsOpen])
+  }, [activeDoc, captureMode, closeSettings, handleImportDialog, hoveredNote, isMac, selection, settingsOpen])
 
-  // Drag & drop files or folders from Windows Explorer
+  // Drag & drop files or folders from Finder / Windows Explorer
   const handleDragEnter = (e: React.DragEvent): void => {
     e.preventDefault()
     dragCounterRef.current += 1
@@ -645,7 +652,9 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`app-shell ${activeDoc ? '' : 'is-bookshelf'} ${isFullscreenReading ? 'is-reading-fullscreen' : ''} ${
+      className={`app-shell ${isMac ? 'is-mac' : ''} ${activeDoc ? '' : 'is-bookshelf'} ${
+        isFullscreen ? 'is-fullscreen' : ''
+      } ${isFullscreenReading ? 'is-reading-fullscreen' : ''} ${
         topbarRevealed ? 'topbar-revealed' : ''
       }`}
       onDragEnter={handleDragEnter}
