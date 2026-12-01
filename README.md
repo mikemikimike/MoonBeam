@@ -5,7 +5,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Version-v1.0.2-2f5e4e?style=flat-square" alt="Version" />
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-2f5e4e?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Intel%20x64)-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
@@ -136,20 +136,21 @@ flowchart LR
 | `⌘ + ,` (macOS) | Open Settings |
 | `Esc` | Close settings, popover, hover preview, or capture mode |
 
-### Download or Build (`Windows 10/11` & `macOS`, `Node.js >= 22`)
+### Download or Build (`Windows 10/11` & `macOS Intel x64`, `Node.js >= 22`)
 
-- Download **`MoonBeam Setup 1.0.2.exe`** or macOS **`.dmg`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
+- Download **`MoonBeam Setup 1.0.2.exe`** or macOS Intel **`MoonBeam-1.0.2-x64.dmg`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
 - Or build from source:
 
 ```bash
 git clone https://github.com/yelle233/MoonBeam.git
 cd MoonBeam
 npm install
-npm run dev        # Development mode
-npm run typecheck  # Typecheck
-npm test           # Smoke tests
-npm run build:win  # Build Windows installer into dist/
-npm run build:mac  # Build macOS .dmg & .zip (arm64 + x64) into dist/
+npm run dev              # Development mode
+npm run typecheck        # Typecheck
+npm test                 # Smoke tests
+npm run build:win        # Build Windows installer into dist/
+npm run build:mac        # Build macOS Intel (x64) .dmg & .zip into dist/
+npm run build:mac:intel  # Alias for Intel (x64) macOS build
 ```
 
 Local data directory: `%APPDATA%\MoonBeam\` on Windows, `~/Library/Application Support/MoonBeam/` on macOS (`library.db`, `settings.json`, `files/`, `captures/`, `exports/`). Released under the MIT License.

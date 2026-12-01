@@ -5,7 +5,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Version-v1.0.2-2f5e4e?style=flat-square" alt="Version" />
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-2f5e4e?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Intel%20x64)-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
@@ -136,20 +136,21 @@ flowchart LR
 | `⌘ + ,`（macOS） | 打开设置 |
 | `Esc` | 关闭设置、悬浮窗、悬停笔记或退出框选模式 |
 
-### 直接安装或源码构建（`Windows 10/11` & `macOS`，`Node.js >= 22`）
+### 直接安装或源码构建（`Windows 10/11` & `macOS Intel x64`，`Node.js >= 22`）
 
-- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.2.exe`** 或 macOS **`.dmg`**。
+- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.2.exe`** 或 macOS Intel 版 **`MoonBeam-1.0.2-x64.dmg`**。
 - 或从源码运行打包：
 
 ```bash
 git clone https://github.com/yelle233/MoonBeam.git
 cd MoonBeam
 npm install
-npm run dev        # 启动开发模式
-npm run typecheck  # 类型检查
-npm test           # 冒烟测试
-npm run build:win  # 打包 Windows 安装版至 dist/
-npm run build:mac  # 打包 macOS .dmg 与 .zip (arm64 + x64) 至 dist/
+npm run dev              # 启动开发模式
+npm run typecheck        # 类型检查
+npm test                 # 冒烟测试
+npm run build:win        # 打包 Windows 安装版至 dist/
+npm run build:mac        # 打包 macOS Intel (x64) .dmg 与 .zip 至 dist/
+npm run build:mac:intel  # 同上，Intel (x64) 专用构建别名
 ```
 
 本地数据目录在 Windows 位于 `%APPDATA%\MoonBeam\`，在 macOS 位于 `~/Library/Application Support/MoonBeam/`（包含 `library.db`、`settings.json`、`files/`、`captures/`、`exports/`）。基于 MIT 协议开源。

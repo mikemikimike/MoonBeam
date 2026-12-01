@@ -13,8 +13,10 @@
     "generate:icons": "node scripts/generate-icon.mjs",
     "build:win": "electron-vite build && electron-builder --win",
     "build:win:dir": "electron-vite build && electron-builder --win --dir",
-    "build:mac": "electron-vite build && electron-builder --mac",
-    "build:mac:dir": "electron-vite build && electron-builder --mac --dir",
+    "build:mac": "electron-vite build && electron-builder --mac --x64",
+    "build:mac:dir": "electron-vite build && electron-builder --mac --x64 --dir",
+    "build:mac:intel": "electron-vite build && electron-builder --mac --x64",
+    "build:mac:intel:dir": "electron-vite build && electron-builder --mac --x64 --dir",
     "test": "node --test tests/smoke.mjs"
   },
   "dependencies": {

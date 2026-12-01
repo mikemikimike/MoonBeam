@@ -535,9 +535,16 @@ test('macOS port assets, entitlements, packaging config, and v1.0.2 platform ada
   }
 
   const builderYml = fs.readFileSync(path.resolve('electron-builder.yml'), 'utf8')
-  for (const token of ['mac:', 'dmg:', 'icon.icns', 'trayTemplate*.png', 'entitlements.mac.plist']) {
+  for (const token of ['mac:', 'dmg:', 'icon.icns', 'trayTemplate*.png', 'entitlements.mac.plist', 'x64', '${arch}']) {
     assert.ok(builderYml.includes(token), `electron-builder.yml missing macOS token: ${token}`)
   }
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'))
+  assert.ok(
+    pkgJson.scripts?.['build:mac']?.includes('--x64') &&
+      pkgJson.scripts?.['build:mac:intel']?.includes('--x64'),
+    'package.json should configure macOS Intel (x64) build scripts'
+  )
 
   const mainIndexSrc = fs.readFileSync(path.resolve('src/main/index.ts'), 'utf8')
   for (const token of [
