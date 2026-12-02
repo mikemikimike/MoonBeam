@@ -4,7 +4,7 @@
   <p><strong>A "Paper-First, Tools-Hidden" immersive AI study workspace — point-and-ask, annotate in place, and dismiss without friction across <code>.pdf</code>, <code>.md</code>, <code>.docx</code>, and <code>.txt</code>.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.2-2f5e4e?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v1.0.3-2f5e4e?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Intel%20x64)-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
@@ -138,7 +138,7 @@ flowchart LR
 
 ### Download or Build (`Windows 10/11` & `macOS Intel x64`, `Node.js >= 22`)
 
-- Download **`MoonBeam Setup 1.0.2.exe`** or macOS Intel **`MoonBeam-1.0.2-x64.dmg`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
+- Download **`MoonBeam Setup 1.0.3.exe`** or macOS Intel **`MoonBeam-1.0.3-x64.dmg`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
 - Or build from source:
 
 ```bash

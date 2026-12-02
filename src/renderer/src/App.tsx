@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   computeAccentTokens,
   DEFAULT_APPEARANCE,
@@ -6,6 +6,7 @@ import {
   resolveFontStack
 } from '../../shared/appearance'
 import { DEFAULT_PROMPTS } from '../../shared/defaultPrompts'
+import { BUILTIN_MODEL_PROVIDERS } from '../../shared/modelProviders'
 import type {
   AppSettings,
   AppSettingsUpdate,
@@ -36,10 +37,30 @@ import { SelectionPopover } from './components/SelectionPopover'
 import type { PopoverSelectionPayload } from './components/SelectionPopover'
 import { SettingsModal } from './components/SettingsModal'
 import { TopBar } from './components/TopBar'
+import {
+  clampDrawerWidths,
+  clampFloatingRect,
+  clampLeftDrawerWidth,
+  clampRightDrawerWidth,
+  DEFAULT_FLOATING_RECT,
+  DEFAULT_LEFT_DRAWER_WIDTH,
+  DEFAULT_RIGHT_DRAWER_WIDTH,
+  loadWorkspaceLayout,
+  saveWorkspaceLayout,
+  type FloatingDrawerRect,
+  type WorkspaceLayoutState
+} from './engine/workspaceLayout'
 
 const DEFAULT_SETTINGS: AppSettings = {
+  activeProviderId: 'openai',
+  modelProviders: BUILTIN_MODEL_PROVIDERS.map((p) => ({
+    ...p,
+    hasApiKey: false,
+    apiKeyPreview: '',
+    builtin: true
+  })),
   baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini',
+  model: 'gpt-4o',
   fastModel: 'gpt-4o-mini',
   hasApiKey: false,
   apiKeyPreview: '',
@@ -81,6 +102,16 @@ export const App: React.FC = () => {
   const [rightOpen, setRightOpen] = useState(false)
   const [leftTab, setLeftTab] = useState<'outline' | 'docs'>('outline')
   const [rightTab, setRightTab] = useState<'tutor' | 'notes'>('tutor')
+  const [workspaceLayout, setWorkspaceLayout] = useState<WorkspaceLayoutState>(() =>
+    loadWorkspaceLayout()
+  )
+  const [workspaceBounds, setWorkspaceBounds] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 780
+  })
+  const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null)
+  const workspaceBodyRef = useRef<HTMLDivElement>(null)
+  const drawerResizeCleanupRef = useRef<(() => void) | null>(null)
 
   const [selection, setSelection] = useState<PopoverSelectionPayload | null>(null)
   const [attachedTutorContext, setAttachedTutorContext] = useState<AttachedTutorContext | null>(null)
@@ -170,6 +201,145 @@ export const App: React.FC = () => {
 
   const uiStack = resolveFontStack(effectiveSettings.uiFontFamily, 'ui')
   const readerStack = resolveFontStack(effectiveSettings.readerFontFamily, 'reader', uiStack)
+
+  useLayoutEffect(() => {
+    const body = workspaceBodyRef.current
+    if (!body) return
+    const updateBounds = (): void => {
+      setWorkspaceBounds({ width: body.clientWidth, height: body.clientHeight })
+    }
+    updateBounds()
+    const observer = new ResizeObserver(updateBounds)
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [activeDoc])
+
+  useEffect(() => {
+    return () => {
+      drawerResizeCleanupRef.current?.()
+    }
+  }, [])
+
+  const effectiveDrawerWidths = useMemo(
+    () =>
+      clampDrawerWidths({
+        leftWidth: workspaceLayout.leftWidth,
+        rightWidth: workspaceLayout.rightWidth,
+        leftOpen,
+        rightOpen,
+        rightFloating: workspaceLayout.rightFloating,
+        containerWidth: workspaceBounds.width
+      }),
+    [
+      workspaceLayout.leftWidth,
+      workspaceLayout.rightWidth,
+      workspaceLayout.rightFloating,
+      leftOpen,
+      rightOpen,
+      workspaceBounds.width
+    ]
+  )
+
+  const effectiveFloatingRect = useMemo(
+    () => clampFloatingRect(workspaceLayout.floatingRect, workspaceBounds),
+    [workspaceLayout.floatingRect, workspaceBounds]
+  )
+
+  const startDrawerResize = (side: 'left' | 'right', e: React.MouseEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    drawerResizeCleanupRef.current?.()
+
+    const startX = e.clientX
+    const startWidth =
+      side === 'left' ? effectiveDrawerWidths.leftWidth : effectiveDrawerWidths.rightWidth
+    const oppositeWidth =
+      side === 'left'
+        ? rightOpen && !workspaceLayout.rightFloating
+          ? effectiveDrawerWidths.rightWidth
+          : 0
+        : leftOpen
+          ? effectiveDrawerWidths.leftWidth
+          : 0
+    const containerWidth = workspaceBodyRef.current?.clientWidth ?? workspaceBounds.width
+    let latestState = workspaceLayout
+    setResizingSide(side)
+
+    const onMouseMove = (ev: MouseEvent): void => {
+      const dx = ev.clientX - startX
+      const nextWidth =
+        side === 'left'
+          ? clampLeftDrawerWidth(startWidth + dx, containerWidth, oppositeWidth)
+          : clampRightDrawerWidth(startWidth - dx, containerWidth, oppositeWidth)
+      setWorkspaceLayout((prev) => {
+        const next: WorkspaceLayoutState =
+          side === 'left' ? { ...prev, leftWidth: nextWidth } : { ...prev, rightWidth: nextWidth }
+        latestState = next
+        return next
+      })
+    }
+    const finish = (): void => {
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', finish)
+      window.removeEventListener('blur', finish)
+      drawerResizeCleanupRef.current = null
+      setResizingSide(null)
+      saveWorkspaceLayout(latestState)
+    }
+    drawerResizeCleanupRef.current = finish
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', finish)
+    window.addEventListener('blur', finish)
+  }
+
+  const resetLeftDrawerWidth = (): void => {
+    setWorkspaceLayout((prev) => {
+      const next = { ...prev, leftWidth: DEFAULT_LEFT_DRAWER_WIDTH }
+      saveWorkspaceLayout(next)
+      return next
+    })
+  }
+
+  const resetRightDrawerWidth = (): void => {
+    setWorkspaceLayout((prev) => {
+      const next = { ...prev, rightWidth: DEFAULT_RIGHT_DRAWER_WIDTH }
+      saveWorkspaceLayout(next)
+      return next
+    })
+  }
+
+  const handleToggleRightFloating = (): void => {
+    setWorkspaceLayout((prev) => {
+      const nextFloating = !prev.rightFloating
+      const next: WorkspaceLayoutState = {
+        ...prev,
+        rightFloating: nextFloating,
+        floatingRect: nextFloating ? clampFloatingRect(prev.floatingRect, workspaceBounds) : prev.floatingRect
+      }
+      saveWorkspaceLayout(next)
+      return next
+    })
+    setRightOpen(true)
+  }
+
+  const handleFloatingRectChange = (rect: FloatingDrawerRect, commit = false): void => {
+    setWorkspaceLayout((prev) => {
+      const next = { ...prev, floatingRect: rect }
+      if (commit) saveWorkspaceLayout(next)
+      return next
+    })
+  }
+
+  const handleResetFloating = (): void => {
+    setWorkspaceLayout((prev) => {
+      const next = {
+        ...prev,
+        floatingRect: clampFloatingRect(DEFAULT_FLOATING_RECT, workspaceBounds)
+      }
+      saveWorkspaceLayout(next)
+      return next
+    })
+  }
 
   useEffect(() => {
     const root = document.documentElement
@@ -497,6 +667,22 @@ export const App: React.FC = () => {
     [showToast]
   )
 
+  const handleSwitchProvider = useCallback(
+    async (providerId: string) => {
+      try {
+        const updated = await window.api.saveSettings({ activeProviderId: providerId })
+        setSettings(updated)
+        const active = updated.modelProviders.find((p) => p.id === updated.activeProviderId)
+        if (active) {
+          showToast(`已切换至 ${active.label}${active.model ? `（${active.model}）` : ''}`)
+        }
+      } catch {
+        showToast('切换模型服务商失败')
+      }
+    },
+    [showToast]
+  )
+
   const saveQuickAppearance = useCallback((patch: Partial<AppearanceSettings>): void => {
     const queue = appearanceQueue.current
     queue.pending = { ...queue.pending, ...patch }
@@ -740,9 +926,19 @@ export const App: React.FC = () => {
             setDocs((previous) => previous.map((doc) => doc.id === docId ? { ...doc, isFavorite } : doc))
             setActiveDoc((cur) => (cur && cur.id === docId ? { ...cur, isFavorite } : cur))
           }}
+          onDelete={(docId) => handleDeleteDoc(docId)}
         />
       ) : (
-        <div className="workspace-body">
+        <div
+          ref={workspaceBodyRef}
+          className={`workspace-body ${resizingSide ? 'is-resizing' : ''}`}
+          style={
+            {
+              '--left-drawer-width': `${effectiveDrawerWidths.leftWidth}px`,
+              '--right-drawer-width': `${effectiveDrawerWidths.rightWidth}px`
+            } as React.CSSProperties
+          }
+        >
           <LeftDrawer
             open={leftOpen}
             activeTab={leftTab}
@@ -769,6 +965,18 @@ export const App: React.FC = () => {
             }}
           />
 
+          {leftOpen && (
+            <div
+              className={`drawer-resizer ${resizingSide === 'left' ? 'is-active' : ''}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整左侧面板宽度"
+              title="拖动调整宽度，双击恢复默认"
+              onMouseDown={(e) => startDrawerResize('left', e)}
+              onDoubleClick={resetLeftDrawerWidth}
+            />
+          )}
+
           <main ref={readerMainRef} style={{ flex: 1, minWidth: 0, height: '100%', position: 'relative' }}>
             {activeDoc.format === 'pdf' ? (
               <PdfReader
@@ -782,6 +990,11 @@ export const App: React.FC = () => {
                 initialPdfPage={activeDoc.lastPdfPage}
                 initialReadingPercent={activeDoc.readingPercent}
                 notes={notes}
+                activeCapture={
+                  selection?.kind === 'capture' && selection.anchor.kind === 'pdf'
+                    ? selection.anchor
+                    : null
+                }
                 jumpTarget={jumpTarget}
                 pageJumpRequest={pdfPageJump}
                 onFitZoomChange={setPdfFitZoom}
@@ -817,6 +1030,9 @@ export const App: React.FC = () => {
                 fontSize={effectiveSettings.fontSize}
                 readerFontFamily={readerStack}
                 captureMode={captureMode}
+                activeCaptureBox={
+                  selection?.kind === 'capture' ? (selection.flowCaptureBox ?? null) : null
+                }
                 initialScrollPos={activeDoc.lastScrollPos}
                 initialReadingPercent={activeDoc.readingPercent}
                 notes={notes}
@@ -844,12 +1060,30 @@ export const App: React.FC = () => {
             )}
           </main>
 
+          {rightOpen && !workspaceLayout.rightFloating && (
+            <div
+              className={`drawer-resizer ${resizingSide === 'right' ? 'is-active' : ''}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整右侧面板宽度"
+              title="拖动调整宽度，双击恢复默认"
+              onMouseDown={(e) => startDrawerResize('right', e)}
+              onDoubleClick={resetRightDrawerWidth}
+            />
+          )}
+
           <RightDrawer
             open={rightOpen}
             activeTab={rightTab}
             onTabChange={setRightTab}
             activeDoc={activeDoc}
+            toc={toc}
+            chunks={chunks}
+            currentPdfPage={activeDoc.format === 'pdf' ? pdfPage : undefined}
             customPrompts={settings.customPrompts}
+            activeProviderId={settings.activeProviderId}
+            modelProviders={settings.modelProviders}
+            onSwitchProvider={(providerId) => void handleSwitchProvider(providerId)}
             notes={notes}
             focusedNoteId={focusedNoteId}
             chatMessages={chatMessages}
@@ -869,6 +1103,13 @@ export const App: React.FC = () => {
               setJumpTarget({ anchor: note.anchor, noteId: note.id, nonce: Date.now() })
             }}
             onExportNotes={handleExportNotes}
+            isFloating={workspaceLayout.rightFloating}
+            floatingRect={effectiveFloatingRect}
+            workspaceBounds={workspaceBounds}
+            onToggleFloating={handleToggleRightFloating}
+            onFloatingRectChange={handleFloatingRectChange}
+            onResetFloating={handleResetFloating}
+            onCloseDrawer={() => setRightOpen(false)}
           />
         </div>
       )}

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type {
   AppSettingsUpdate,
+  FetchModelsResult,
   LlmStreamEvent,
   LlmStreamRequest,
   SearchSource,
@@ -23,6 +24,12 @@ function buildCompletionsUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '')
   if (trimmed.endsWith('/chat/completions')) return trimmed
   return `${trimmed}/chat/completions`
+}
+
+function buildModelsUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '')
+  if (trimmed.endsWith('/models')) return trimmed
+  return `${trimmed}/models`
 }
 
 function isLocalEndpoint(baseUrl: string): boolean {
@@ -303,11 +310,14 @@ export class LlmGateway {
   }
 
   async testConnection(override?: AppSettingsUpdate): Promise<TestConnectionResult> {
-    const saved = this.settingsStore.getRuntimeConfig()
+    const saved = this.settingsStore.getRuntimeConfig(override?.providerId)
     const baseUrl = (override?.baseUrl ?? saved.baseUrl).trim()
     const model = (override?.model ?? saved.model).trim()
-    const apiKey =
-      override?.apiKey && override.apiKey.trim() !== '' ? override.apiKey.trim() : saved.apiKey
+    const apiKey = override?.clearApiKey
+      ? ''
+      : override?.apiKey && override.apiKey.trim() !== ''
+        ? override.apiKey.trim()
+        : saved.apiKey
 
     if (!apiKey && !isLocalEndpoint(baseUrl)) {
       return { ok: false, message: '请先填写 API Key 再测试连接。' }
@@ -353,6 +363,89 @@ export class LlmGateway {
       return {
         ok: false,
         message: `连接失败：${err instanceof Error ? err.message : String(err)}`
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async fetchModels(override?: AppSettingsUpdate): Promise<FetchModelsResult> {
+    const saved = this.settingsStore.getRuntimeConfig(override?.providerId)
+    const baseUrl = (override?.baseUrl ?? saved.baseUrl).trim()
+    const apiKey = override?.clearApiKey
+      ? ''
+      : override?.apiKey && override.apiKey.trim() !== ''
+        ? override.apiKey.trim()
+        : saved.apiKey
+
+    if (!baseUrl) {
+      return { ok: false, models: [], message: '请先填写 Base URL 再获取模型列表。' }
+    }
+    if (!apiKey && !isLocalEndpoint(baseUrl)) {
+      return { ok: false, models: [], message: '请先填写 API Key 再获取模型列表。' }
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+
+    try {
+      const headers: Record<string, string> = {}
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+
+      const resp = await fetch(buildModelsUrl(baseUrl), {
+        method: 'GET',
+        headers,
+        signal: controller.signal
+      })
+
+      if (!resp.ok) {
+        if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
+          return {
+            ok: false,
+            models: [],
+            message: '当前服务商不支持 /models 接口，请手动输入模型名称。'
+          }
+        }
+        const body = await resp.text().catch(() => '')
+        return { ok: false, models: [], message: formatHttpError(resp.status, body, false) }
+      }
+
+      const payload = (await resp.json().catch(() => null)) as {
+        data?: Array<{ id?: unknown }>
+        models?: Array<string | { id?: unknown; name?: unknown }>
+      } | null
+
+      const collected = new Set<string>()
+      if (Array.isArray(payload?.data)) {
+        for (const item of payload.data) {
+          if (typeof item?.id === 'string' && item.id.trim()) collected.add(item.id.trim())
+        }
+      } else if (Array.isArray(payload?.models)) {
+        for (const item of payload.models) {
+          if (typeof item === 'string' && item.trim()) {
+            collected.add(item.trim())
+          } else if (item && typeof item === 'object') {
+            const rawId = typeof item.id === 'string' ? item.id : typeof item.name === 'string' ? item.name : ''
+            if (rawId.trim()) collected.add(rawId.trim().replace(/^models\//, ''))
+          }
+        }
+      }
+
+      const models = Array.from(collected).sort((a, b) => a.localeCompare(b))
+      if (models.length === 0) {
+        return {
+          ok: false,
+          models: [],
+          message: '接口返回了空的模型列表，请手动输入模型名称。'
+        }
+      }
+
+      return { ok: true, models, message: `已获取 ${models.length} 个模型` }
+    } catch (err) {
+      return {
+        ok: false,
+        models: [],
+        message: `获取失败：${err instanceof Error ? err.message : String(err)}`
       }
     } finally {
       clearTimeout(timer)

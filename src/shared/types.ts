@@ -29,6 +29,28 @@ export interface CustomModelPreset {
   fastModel: string
 }
 
+export interface ModelProviderProfile {
+  id: string
+  label: string
+  baseUrl: string
+  model: string
+  fastModel: string
+  hasApiKey: boolean
+  apiKeyPreview: string
+  builtin?: boolean
+}
+
+export interface ModelProviderProfileUpdate {
+  id: string
+  label: string
+  baseUrl: string
+  model: string
+  fastModel: string
+  apiKey?: string
+  clearApiKey?: boolean
+  builtin?: boolean
+}
+
 export interface PageRegionRect {
   x: number
   y: number
@@ -164,6 +186,8 @@ export interface AddChatMessageInput {
 }
 
 export interface AppSettings {
+  activeProviderId: string
+  modelProviders: ModelProviderProfile[]
   baseUrl: string
   model: string
   fastModel: string
@@ -197,6 +221,9 @@ export interface AppSettings {
 }
 
 export interface AppSettingsUpdate {
+  activeProviderId?: string
+  modelProviders?: ModelProviderProfileUpdate[]
+  providerId?: string
   baseUrl?: string
   model?: string
   fastModel?: string
@@ -265,6 +292,12 @@ export interface TestConnectionResult {
   message: string
 }
 
+export interface FetchModelsResult {
+  ok: boolean
+  models: string[]
+  message: string
+}
+
 export interface ExportNotesResult {
   canceled: boolean
   filePath?: string
@@ -309,6 +342,7 @@ export interface BanduApi {
   getSettings: () => Promise<AppSettings>
   saveSettings: (patch: AppSettingsUpdate) => Promise<AppSettings>
   testLlmConnection: (override?: AppSettingsUpdate) => Promise<TestConnectionResult>
+  fetchLlmModels: (override?: AppSettingsUpdate) => Promise<FetchModelsResult>
   getDataDir: () => Promise<string>
   openDataDir: () => Promise<void>
   getAppVersion: () => Promise<string>
