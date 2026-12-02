@@ -76,6 +76,15 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   const saveScroll = useScrollSave(onScrollSave)
   const scrollRatioRef = useRef(0)
   const hasRestoredInitialScrollRef = useRef(false)
+  const initialScrollPosRef = useRef(initialScrollPos)
+  const initialReadingPercentRef = useRef(initialReadingPercent)
+  const saveScrollRef = useRef(saveScroll)
+  const notesRef = useRef(notes)
+
+  initialScrollPosRef.current = initialScrollPos
+  initialReadingPercentRef.current = initialReadingPercent
+  saveScrollRef.current = saveScroll
+  notesRef.current = notes
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -130,21 +139,29 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
     }
   }, [docId, format])
 
-  // Write rendered HTML imperatively so React re-renders never wipe injected <mark> highlights
+  // Write rendered HTML once per parsed document so scroll saves never wipe injected <mark> highlights
   useLayoutEffect(() => {
     const el = proseRef.current
     const stage = stageRef.current
-    if (!el || !stage || loading || loadError) return
+    if (!el || !stage || loading || loadError || !html) return
     el.innerHTML = html
-    const top = getRestoredScrollTop(stage, initialScrollPos, initialReadingPercent)
+    applyFlowHighlights(el, notesRef.current)
+    const top = getRestoredScrollTop(
+      stage,
+      initialScrollPosRef.current,
+      initialReadingPercentRef.current
+    )
     stage.scrollTo({ top, behavior: 'instant' })
     hasRestoredInitialScrollRef.current = true
     const maxScroll = stage.scrollHeight - stage.clientHeight
     scrollRatioRef.current = maxScroll > 0 ? stage.scrollTop / maxScroll : 0
-    if (initialReadingPercent === null || stage.scrollTop !== initialScrollPos) {
-      saveScroll({ scrollPos: stage.scrollTop, readingPercent: getScrollReadingPercent(stage) }, true)
+    if (initialReadingPercentRef.current === null || stage.scrollTop !== initialScrollPosRef.current) {
+      saveScrollRef.current(
+        { scrollPos: stage.scrollTop, readingPercent: getScrollReadingPercent(stage) },
+        true
+      )
     }
-  }, [html, loading, loadError, initialScrollPos, initialReadingPercent, saveScroll])
+  }, [html, loading, loadError])
 
   // Re-apply persistent highlights whenever HTML or notes change
   useLayoutEffect(() => {

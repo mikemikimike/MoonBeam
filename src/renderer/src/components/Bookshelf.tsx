@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { ArrowRight, BookOpen, Clock, FileText, Heart, ImagePlus, LibraryBig, MoreHorizontal, RotateCcw, Settings } from 'lucide-react'
+import { ArrowRight, BookOpen, Clock, FileText, Heart, ImagePlus, LibraryBig, MoreHorizontal, RotateCcw, Settings, Trash2 } from 'lucide-react'
 import type { DocumentRecord } from '../../../shared/types'
 import type { AppearanceSettings } from './AppearanceControls'
 import { getPdfCover } from '../engine/bookCover'
@@ -102,11 +102,13 @@ interface BookCardProps {
   onOpen: (doc: DocumentRecord) => void
   onCoverChange: (docId: string, coverId: string | null) => void
   onFavoriteChange: (docId: string, isFavorite: boolean) => void
+  onDelete: (docId: string) => Promise<void> | void
   onNotice: (message: string) => void
 }
 
-function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: BookCardProps) {
+function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onDelete, onNotice }: BookCardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const changing = useRef(false)
   const actions = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -114,7 +116,10 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
   useEffect(() => {
     if (!menuOpen) return
     const dismiss = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !actions.current?.contains(event.target)) setMenuOpen(false)
+      if (event.target instanceof Node && !actions.current?.contains(event.target)) {
+        setMenuOpen(false)
+        setConfirmDelete(false)
+      }
     }
     window.addEventListener('pointerdown', dismiss)
     return () => window.removeEventListener('pointerdown', dismiss)
@@ -123,6 +128,7 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
   const closeMenu = (): void => {
     trigger.current?.focus()
     setMenuOpen(false)
+    setConfirmDelete(false)
   }
 
   const changeCover = async (reset: boolean): Promise<void> => {
@@ -164,6 +170,23 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
     }
   }
 
+  const handleDelete = async (): Promise<void> => {
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      return
+    }
+    closeMenu()
+    if (changing.current) return
+    changing.current = true
+    try {
+      await onDelete(doc.id)
+    } catch {
+      onNotice('无法删除文档')
+    } finally {
+      changing.current = false
+    }
+  }
+
   return (
     <article className="book-card">
       <button className="book-card-open" type="button" onClick={() => onOpen(doc)} title={doc.title}>
@@ -188,7 +211,10 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
         className="book-card-actions"
         ref={actions}
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false)
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setMenuOpen(false)
+            setConfirmDelete(false)
+          }
         }}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && menuOpen) {
@@ -204,7 +230,12 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
           aria-label={`《${doc.title}》的更多选项`}
           aria-expanded={menuOpen}
           title="更多选项"
-          onClick={() => setMenuOpen(!menuOpen)}
+          onClick={() => {
+            setMenuOpen((prev) => {
+              if (prev) setConfirmDelete(false)
+              return !prev
+            })
+          }}
         >
           <MoreHorizontal size={17} />
         </button>
@@ -218,6 +249,14 @@ function BookCard({ doc, onOpen, onCoverChange, onFavoriteChange, onNotice }: Bo
             {doc.coverId && (
               <button type="button" onClick={() => void changeCover(true)}><RotateCcw size={15} /> 恢复默认封面</button>
             )}
+            <div className="book-actions-divider" role="separator" />
+            <button
+              type="button"
+              className={confirmDelete ? 'book-actions-danger is-confirming' : 'book-actions-danger'}
+              onClick={() => void handleDelete()}
+            >
+              <Trash2 size={15} /> {confirmDelete ? '确认删除' : '删除文档'}
+            </button>
           </div>
         )}
       </div>
@@ -289,6 +328,7 @@ export function Bookshelf({
   onOpen,
   onCoverChange,
   onFavoriteChange,
+  onDelete,
   onNotice
 }: BookshelfProps) {
   const [query, setQuery] = useState('')
@@ -388,6 +428,7 @@ export function Bookshelf({
                       onOpen={onOpen}
                       onCoverChange={onCoverChange}
                       onFavoriteChange={onFavoriteChange}
+                      onDelete={onDelete}
                       onNotice={onNotice}
                     />
                   ))}

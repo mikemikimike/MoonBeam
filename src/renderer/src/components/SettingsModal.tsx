@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, FolderOpen, Plus, RotateCcw, X, XCircle } from 'lucide-react'
 import { DEFAULT_PROMPTS, PROMPT_META } from '../../../shared/defaultPrompts'
+import { isLocalModelEndpoint } from '../../../shared/modelProviders'
 import type {
   AppSettings,
   AppSettingsUpdate,
   CloseBehavior,
-  CustomModelPreset,
   CustomPrompts,
+  ModelProviderProfile,
   SearchProvider,
   TestConnectionResult
 } from '../../../shared/types'
@@ -21,87 +22,37 @@ interface SettingsModalProps {
   onPreviewChange?: (patch: Partial<AppearanceSettings> | null) => void
 }
 
-interface ModelPresetOption {
+interface ProviderDraft {
+  id: string
   label: string
   baseUrl: string
   model: string
   fastModel: string
+  hasApiKey: boolean
+  apiKeyPreview: string
+  builtin?: boolean
+  apiKeyInput: string
+  clearApiKey: boolean
 }
 
-const BUILTIN_PRESETS: ModelPresetOption[] = [
-  {
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o',
-    fastModel: 'gpt-4o-mini'
-  },
-  {
-    label: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-2.5-flash',
-    fastModel: 'gemini-2.5-flash-lite'
-  },
-  {
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    model: 'anthropic/claude-sonnet-4',
-    fastModel: 'openai/gpt-4o-mini'
-  },
-  {
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
-    fastModel: 'deepseek-chat'
-  },
-  {
-    label: '通义千问',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model: 'qwen-vl-max',
-    fastModel: 'qwen-plus'
-  },
-  {
-    label: '智谱 GLM',
-    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4v-plus',
-    fastModel: 'glm-4-flash'
-  },
-  {
-    label: 'Kimi',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    model: 'moonshot-v1-auto',
-    fastModel: 'moonshot-v1-8k'
-  },
-  {
-    label: '火山方舟',
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    model: 'doubao-1-5-vision-pro-32k',
-    fastModel: 'doubao-1-5-lite-32k'
-  },
-  {
-    label: '硅基流动',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    model: 'Qwen/Qwen2.5-VL-72B-Instruct',
-    fastModel: 'Qwen/Qwen2.5-7B-Instruct'
-  },
-  {
-    label: 'Groq',
-    baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'llama-3.3-70b-versatile',
-    fastModel: 'llama-3.1-8b-instant'
-  },
-  {
-    label: '本地 Ollama',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'qwen2.5:14b',
-    fastModel: 'qwen2.5:7b'
-  },
-  {
-    label: 'LM Studio',
-    baseUrl: 'http://127.0.0.1:1234/v1',
-    model: 'local-model',
-    fastModel: 'local-model'
+function toProviderDraft(p: ModelProviderProfile): ProviderDraft {
+  return {
+    id: p.id,
+    label: p.label,
+    baseUrl: p.baseUrl,
+    model: p.model,
+    fastModel: p.fastModel,
+    hasApiKey: p.hasApiKey,
+    apiKeyPreview: p.apiKeyPreview,
+    builtin: p.builtin,
+    apiKeyInput: '',
+    clearApiKey: false
   }
-]
+}
+
+function isProviderReady(p: ProviderDraft): boolean {
+  return (p.hasApiKey && !p.clearApiKey) || p.apiKeyInput.trim().length > 0 || isLocalModelEndpoint(p.baseUrl)
+}
 
 type SettingsTab = 'model' | 'prompts' | 'appearance' | 'general'
 
@@ -113,13 +64,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onPreviewChange
 }) => {
   const [tab, setTab] = useState<SettingsTab>('model')
-  const [baseUrl, setBaseUrl] = useState(settings.baseUrl)
-  const [model, setModel] = useState(settings.model)
-  const [fastModel, setFastModel] = useState(settings.fastModel)
-  const [apiKeyInput, setApiKeyInput] = useState('')
-  const [customPresets, setCustomPresets] = useState<CustomModelPreset[]>(
-    settings.customModelPresets ?? []
+  const [providerDrafts, setProviderDrafts] = useState<ProviderDraft[]>(() =>
+    settings.modelProviders.map(toProviderDraft)
   )
+  const [selectedProviderId, setSelectedProviderId] = useState(settings.activeProviderId)
   const [addingPreset, setAddingPreset] = useState(false)
   const [newPresetLabel, setNewPresetLabel] = useState('')
 
@@ -149,11 +97,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return
-    setBaseUrl(settings.baseUrl)
-    setModel(settings.model)
-    setFastModel(settings.fastModel)
-    setApiKeyInput('')
-    setCustomPresets(settings.customModelPresets ?? [])
+    setProviderDrafts(settings.modelProviders.map(toProviderDraft))
+    setSelectedProviderId(settings.activeProviderId)
     setAddingPreset(false)
     setNewPresetLabel('')
     setSearchProvider(settings.searchProvider)
@@ -175,38 +120,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null
 
-  const normalizedUrl = baseUrl.trim().replace(/\/+$/, '')
-  const matchedBuiltin = BUILTIN_PRESETS.some(
-    (p) => p.baseUrl.replace(/\/+$/, '') === normalizedUrl
-  )
-  const matchedCustom = customPresets.some(
-    (p) => p.baseUrl.replace(/\/+$/, '') === normalizedUrl
-  )
-  const isCustomActive = !matchedBuiltin && !matchedCustom
+  const selectedProvider =
+    providerDrafts.find((p) => p.id === selectedProviderId) ?? providerDrafts[0]
+
+  const updateSelectedProvider = (patch: Partial<ProviderDraft>): void => {
+    if (!selectedProvider) return
+    setProviderDrafts((prev) =>
+      prev.map((item) => (item.id === selectedProvider.id ? { ...item, ...patch } : item))
+    )
+  }
 
   const handleAddCustomPreset = (): void => {
-    const label = newPresetLabel.trim() || `自定义 ${customPresets.length + 1}`
-    if (!baseUrl.trim()) return
-    const created: CustomModelPreset = {
-      id: `custom-${Date.now()}`,
+    const customCount = providerDrafts.filter((p) => !p.builtin).length
+    const label = newPresetLabel.trim() || `自定义 ${customCount + 1}`
+    const id = `custom-${Date.now()}`
+    const created: ProviderDraft = {
+      id,
       label,
-      baseUrl: baseUrl.trim(),
-      model: model.trim(),
-      fastModel: fastModel.trim() || model.trim()
+      baseUrl: 'https://api.openai.com/v1',
+      model: '',
+      fastModel: '',
+      hasApiKey: false,
+      apiKeyPreview: '',
+      builtin: false,
+      apiKeyInput: '',
+      clearApiKey: false
     }
-    setCustomPresets((prev) => [...prev, created])
+    setProviderDrafts((prev) => [...prev, created])
+    setSelectedProviderId(id)
     setNewPresetLabel('')
     setAddingPreset(false)
+    setTestResult(null)
+  }
+
+  const handleDeleteCustomProvider = (id: string): void => {
+    setProviderDrafts((prev) => {
+      const next = prev.filter((item) => item.id !== id)
+      if (selectedProviderId === id) {
+        setSelectedProviderId(next[0]?.id ?? 'openai')
+        setTestResult(null)
+      }
+      return next
+    })
   }
 
   const handleTest = async (): Promise<void> => {
+    if (!selectedProvider) return
     setTesting(true)
     setTestResult(null)
     try {
       const res = await window.api.testLlmConnection({
-        baseUrl,
-        model,
-        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {})
+        providerId: selectedProvider.id,
+        baseUrl: selectedProvider.baseUrl,
+        model: selectedProvider.model,
+        ...(selectedProvider.apiKeyInput.trim()
+          ? { apiKey: selectedProvider.apiKeyInput.trim() }
+          : {}),
+        ...(selectedProvider.clearApiKey ? { clearApiKey: true } : {})
       })
       setTestResult(res)
     } finally {
@@ -227,11 +197,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ? Number.parseInt(maxTokensInput.trim(), 10)
         : null
       await onSave({
-        baseUrl,
-        model,
-        fastModel,
-        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
-        customModelPresets: customPresets,
+        activeProviderId: selectedProvider?.id ?? selectedProviderId,
+        modelProviders: providerDrafts.map((p) => ({
+          id: p.id,
+          label: p.label,
+          baseUrl: p.baseUrl,
+          model: p.model,
+          fastModel: p.fastModel,
+          builtin: p.builtin,
+          ...(p.apiKeyInput.trim() ? { apiKey: p.apiKeyInput.trim() } : {}),
+          ...(p.clearApiKey ? { clearApiKey: true } : {})
+        })),
         searchProvider,
         ...(searchApiKeyInput.trim() ? { searchApiKey: searchApiKeyInput.trim() } : {}),
         searxngUrl,
@@ -309,46 +285,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="modal-body">
-          {tab === 'model' && (
+          {tab === 'model' && selectedProvider && (
             <section>
               <div className="preset-chips">
-                {BUILTIN_PRESETS.map((p) => {
-                  const active = p.baseUrl.replace(/\/+$/, '') === normalizedUrl
-                  return (
-                    <button
-                      key={p.label}
-                      className={`preset-chip ${active ? 'active' : ''}`}
-                      onClick={() => {
-                        setBaseUrl(p.baseUrl)
-                        setModel(p.model)
-                        setFastModel(p.fastModel)
-                      }}
-                    >
-                      {p.label}
-                    </button>
-                  )
-                })}
-
-                {customPresets.map((p) => {
-                  const active = p.baseUrl.replace(/\/+$/, '') === normalizedUrl && p.model === model.trim()
+                {providerDrafts.map((p) => {
+                  const active = p.id === selectedProvider.id
+                  const ready = isProviderReady(p)
+                  if (p.builtin) {
+                    return (
+                      <button
+                        key={p.id}
+                        className={`preset-chip ${active ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedProviderId(p.id)
+                          setTestResult(null)
+                        }}
+                      >
+                        {ready && <span className="provider-dot" aria-hidden="true" />}
+                        <span>{p.label}</span>
+                      </button>
+                    )
+                  }
                   return (
                     <span key={p.id} className={`preset-chip ${active ? 'active' : ''}`}>
                       <button
                         onClick={() => {
-                          setBaseUrl(p.baseUrl)
-                          setModel(p.model)
-                          setFastModel(p.fastModel)
+                          setSelectedProviderId(p.id)
+                          setTestResult(null)
                         }}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
                       >
-                        {p.label}
+                        {ready && <span className="provider-dot" aria-hidden="true" />}
+                        <span>{p.label}</span>
                       </button>
                       <button
                         className="preset-chip-del"
-                        onClick={() =>
-                          setCustomPresets((prev) => prev.filter((item) => item.id !== p.id))
-                        }
-                        title="删除此预设"
-                        aria-label="删除预设"
+                        onClick={() => handleDeleteCustomProvider(p.id)}
+                        title="删除此服务商"
+                        aria-label="删除服务商"
                       >
                         ×
                       </button>
@@ -357,12 +331,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
 
                 <button
-                  className={`preset-chip ${isCustomActive ? 'active' : ''}`}
+                  className={`preset-chip ${addingPreset ? 'active' : ''}`}
                   onClick={() => setAddingPreset((v) => !v)}
-                  title="手动填写下方 Base URL 与模型，或保存为常用预设"
+                  title="新增独立保存的自定义模型服务商"
                 >
                   <Plus size={11} />
-                  <span>自定义</span>
+                  <span>新增服务商</span>
                 </button>
               </div>
 
@@ -382,7 +356,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <input
                     className="form-input"
                     style={{ padding: '5px 8px', fontSize: 12.5 }}
-                    placeholder="输入自定义预设名称（如：公司网关 / 中转站）"
+                    placeholder="输入服务商名称（如：公司网关 / 中转站）"
                     value={newPresetLabel}
                     onChange={(e) => setNewPresetLabel(e.target.value)}
                     onKeyDown={(e) => {
@@ -394,8 +368,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     style={{ flexShrink: 0 }}
                     onClick={handleAddCustomPreset}
                   >
-                    存为预设
+                    添加
                   </button>
+                </div>
+              )}
+
+              <div className="provider-header-row">
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+                  当前使用：{selectedProvider.label}
+                </span>
+                <span
+                  className={`provider-status-badge ${
+                    isProviderReady(selectedProvider) ? 'is-ready' : 'is-empty'
+                  }`}
+                >
+                  {isLocalModelEndpoint(selectedProvider.baseUrl)
+                    ? '本地免密钥'
+                    : (selectedProvider.hasApiKey && !selectedProvider.clearApiKey) ||
+                        selectedProvider.apiKeyInput.trim()
+                      ? '已配置密钥'
+                      : '未配置密钥'}
+                </span>
+              </div>
+
+              {!selectedProvider.builtin && (
+                <div className="form-field">
+                  <label className="form-label">服务商名称</label>
+                  <input
+                    className="form-input"
+                    value={selectedProvider.label}
+                    onChange={(e) => updateSelectedProvider({ label: e.target.value })}
+                    placeholder="例如：中转站"
+                  />
                 </div>
               )}
 
@@ -403,25 +407,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <label className="form-label">Base URL</label>
                 <input
                   className="form-input"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
+                  value={selectedProvider.baseUrl}
+                  onChange={(e) => updateSelectedProvider({ baseUrl: e.target.value })}
                   placeholder="https://api.openai.com/v1"
                 />
               </div>
 
               <div className="form-field">
-                <label className="form-label">API Key</label>
-                <input
-                  type="password"
-                  className="form-input"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder={
-                    settings.hasApiKey
-                      ? `已保存 (${settings.apiKeyPreview})，留空保持不变`
-                      : '输入 API Key（本地 Ollama / LM Studio 可留空）'
-                  }
-                />
+                <label className="form-label">API Key（各服务商独立保存）</label>
+                <div className="input-with-action">
+                  <input
+                    type="password"
+                    className="form-input"
+                    value={selectedProvider.apiKeyInput}
+                    onChange={(e) =>
+                      updateSelectedProvider({
+                        apiKeyInput: e.target.value,
+                        clearApiKey: false
+                      })
+                    }
+                    placeholder={
+                      selectedProvider.hasApiKey && !selectedProvider.clearApiKey
+                        ? `已保存 (${selectedProvider.apiKeyPreview})，留空保持不变`
+                        : '输入 API Key（本地 Ollama / LM Studio 可留空）'
+                    }
+                  />
+                  {((selectedProvider.hasApiKey && !selectedProvider.clearApiKey) ||
+                    selectedProvider.apiKeyInput.trim()) && (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() =>
+                        updateSelectedProvider({ apiKeyInput: '', clearApiKey: true })
+                      }
+                      title="清除此服务商已保存的 API Key"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -429,8 +453,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="form-label">主力模型</label>
                   <input
                     className="form-input"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
+                    value={selectedProvider.model}
+                    onChange={(e) => updateSelectedProvider({ model: e.target.value })}
                     placeholder="gpt-4o / gemini-2.5-flash"
                   />
                 </div>
@@ -438,8 +462,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="form-label">快速模型</label>
                   <input
                     className="form-input"
-                    value={fastModel}
-                    onChange={(e) => setFastModel(e.target.value)}
+                    value={selectedProvider.fastModel}
+                    onChange={(e) => updateSelectedProvider({ fastModel: e.target.value })}
                     placeholder="gpt-4o-mini"
                   />
                 </div>

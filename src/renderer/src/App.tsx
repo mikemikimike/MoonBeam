@@ -6,6 +6,7 @@ import {
   resolveFontStack
 } from '../../shared/appearance'
 import { DEFAULT_PROMPTS } from '../../shared/defaultPrompts'
+import { BUILTIN_MODEL_PROVIDERS } from '../../shared/modelProviders'
 import type {
   AppSettings,
   AppSettingsUpdate,
@@ -38,8 +39,15 @@ import { SettingsModal } from './components/SettingsModal'
 import { TopBar } from './components/TopBar'
 
 const DEFAULT_SETTINGS: AppSettings = {
+  activeProviderId: 'openai',
+  modelProviders: BUILTIN_MODEL_PROVIDERS.map((p) => ({
+    ...p,
+    hasApiKey: false,
+    apiKeyPreview: '',
+    builtin: true
+  })),
   baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini',
+  model: 'gpt-4o',
   fastModel: 'gpt-4o-mini',
   hasApiKey: false,
   apiKeyPreview: '',
@@ -492,6 +500,22 @@ export const App: React.FC = () => {
     [showToast]
   )
 
+  const handleSwitchProvider = useCallback(
+    async (providerId: string) => {
+      try {
+        const updated = await window.api.saveSettings({ activeProviderId: providerId })
+        setSettings(updated)
+        const active = updated.modelProviders.find((p) => p.id === updated.activeProviderId)
+        if (active) {
+          showToast(`已切换至 ${active.label}${active.model ? `（${active.model}）` : ''}`)
+        }
+      } catch {
+        showToast('切换模型服务商失败')
+      }
+    },
+    [showToast]
+  )
+
   const saveQuickAppearance = useCallback((patch: Partial<AppearanceSettings>): void => {
     const queue = appearanceQueue.current
     queue.pending = { ...queue.pending, ...patch }
@@ -731,6 +755,7 @@ export const App: React.FC = () => {
             setDocs((previous) => previous.map((doc) => doc.id === docId ? { ...doc, isFavorite } : doc))
             setActiveDoc((cur) => (cur && cur.id === docId ? { ...cur, isFavorite } : cur))
           }}
+          onDelete={(docId) => handleDeleteDoc(docId)}
         />
       ) : (
         <div className="workspace-body">
@@ -841,6 +866,9 @@ export const App: React.FC = () => {
             onTabChange={setRightTab}
             activeDoc={activeDoc}
             customPrompts={settings.customPrompts}
+            activeProviderId={settings.activeProviderId}
+            modelProviders={settings.modelProviders}
+            onSwitchProvider={(providerId) => void handleSwitchProvider(providerId)}
             notes={notes}
             focusedNoteId={focusedNoteId}
             chatMessages={chatMessages}

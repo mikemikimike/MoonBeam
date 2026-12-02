@@ -623,6 +623,26 @@
   outline-offset: -2px;
 }
 
+.book-actions-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
+}
+
+.book-actions-panel button.book-actions-danger {
+  color: var(--danger);
+}
+
+.book-actions-panel button.book-actions-danger:hover,
+.book-actions-panel button.book-actions-danger.is-confirming {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.book-actions-panel button.book-actions-danger.is-confirming {
+  font-weight: 600;
+}
+
 .shelf-empty {
   display: flex;
   flex-direction: column;

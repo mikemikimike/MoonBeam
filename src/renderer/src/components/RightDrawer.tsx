@@ -15,12 +15,14 @@ import {
   X
 } from 'lucide-react'
 import { HIGHLIGHT_COLORS, HIGHLIGHT_COLOR_MAP } from '../../../shared/highlightColors'
+import { isLocalModelEndpoint } from '../../../shared/modelProviders'
 import type {
   ChatMessage,
   CustomPrompts,
   DocumentAnchor,
   DocumentRecord,
   HighlightColor,
+  ModelProviderProfile,
   NoteMarkStyle,
   NoteRecord,
   SearchSource
@@ -40,6 +42,9 @@ interface RightDrawerProps {
   onTabChange: (tab: 'tutor' | 'notes') => void
   activeDoc: DocumentRecord | null
   customPrompts: CustomPrompts
+  activeProviderId: string
+  modelProviders: ModelProviderProfile[]
+  onSwitchProvider: (providerId: string) => void
   notes: NoteRecord[]
   focusedNoteId: string | null
   chatMessages: ChatMessage[]
@@ -70,6 +75,9 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   onTabChange,
   activeDoc,
   customPrompts,
+  activeProviderId,
+  modelProviders,
+  onSwitchProvider,
   notes,
   focusedNoteId,
   chatMessages,
@@ -238,6 +246,15 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     setExpandedSourcesMap((prev) => ({ ...prev, [id]: !prev[id] }))
   }
 
+  const isProviderConfigured = (p: ModelProviderProfile): boolean =>
+    p.hasApiKey || isLocalModelEndpoint(p.baseUrl)
+  const configuredProviders = modelProviders.filter(
+    (p) => isProviderConfigured(p) || p.id === activeProviderId
+  )
+  const otherProviders = modelProviders.filter(
+    (p) => !isProviderConfigured(p) && p.id !== activeProviderId
+  )
+
   return (
     <aside className={`drawer drawer-right ${open ? '' : 'collapsed'}`}>
       <div className="drawer-tabs">
@@ -262,7 +279,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             style={{
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
+              gap: 6,
               padding: '8px 12px',
               borderBottom: '1px solid var(--border-subtle)',
               fontSize: 12
@@ -270,18 +287,43 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           >
             <button
               className={`icon-btn ${enableWebSearch ? 'active' : ''}`}
-              style={{ height: 26, fontSize: 12 }}
+              style={{ height: 26, fontSize: 12, flexShrink: 0 }}
               onClick={() => setEnableWebSearch((v) => !v)}
               title="开启后将结合网络资料回答并附带来源"
             >
               <Globe size={13} />
-              <span>{enableWebSearch ? '联网搜索：已开启' : '联网搜索'}</span>
+              <span>{enableWebSearch ? '联网' : '联网搜索'}</span>
             </button>
+
+            <select
+              className="tutor-provider-select"
+              value={activeProviderId}
+              onChange={(e) => onSwitchProvider(e.target.value)}
+              aria-label="切换模型服务商"
+              title="切换当前回答使用的模型服务商"
+            >
+              <optgroup label="可用服务商">
+                {configuredProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} · {p.model || '未填模型'}
+                  </option>
+                ))}
+              </optgroup>
+              {otherProviders.length > 0 && (
+                <optgroup label="未配置密钥">
+                  {otherProviders.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label} · {p.model || '未填模型'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
 
             {chatMessages.length > 0 && (
               <button
                 className="icon-btn"
-                style={{ height: 26, fontSize: 12 }}
+                style={{ height: 26, fontSize: 12, flexShrink: 0 }}
                 onClick={onClearChat}
                 title="清空当前文档对话历史"
               >

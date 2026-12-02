@@ -1297,3 +1297,73 @@ button {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+
+.provider-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.provider-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.provider-status-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.provider-status-badge.is-ready {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.provider-status-badge.is-empty {
+  background: var(--bg-muted);
+  color: var(--text-muted);
+}
+
+.input-with-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.input-with-action .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tutor-provider-select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-paper);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-family: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.tutor-provider-select:hover,
+.tutor-provider-select:focus {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  outline: none;
+}

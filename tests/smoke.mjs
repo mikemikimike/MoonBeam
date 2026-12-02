@@ -495,3 +495,92 @@ test('Font picker uses custom unfiltered combobox, Ctrl+wheel zoom is wired, and
   const pdfCss = fs.readFileSync(path.resolve('src/renderer/src/styles/pdf.css'), 'utf8')
   assert.ok(paperCss.includes('.style-underline') && pdfCss.includes('.style-underline'))
 })
+
+test('Bookshelf delete (#14), flow highlight persistence across scroll saves (#15), and multi-provider model config (#17)', async () => {
+  // #14: Bookshelf card menu offers confirmed delete wired through App
+  const bookshelfSrc = fs.readFileSync(path.resolve('src/renderer/src/components/Bookshelf.tsx'), 'utf8')
+  assert.ok(
+    bookshelfSrc.includes('onDelete') &&
+      bookshelfSrc.includes('删除文档') &&
+      bookshelfSrc.includes('确认删除') &&
+      bookshelfSrc.includes('book-actions-danger'),
+    'Bookshelf should expose two-step delete action in card more menu'
+  )
+  const appSrc = fs.readFileSync(path.resolve('src/renderer/src/App.tsx'), 'utf8')
+  assert.match(appSrc, /<Bookshelf[\s\S]*onDelete=/, 'App should pass onDelete to Bookshelf')
+
+  // #15: FlowReader HTML mount effect must not re-run on initialScrollPos / initialReadingPercent / saveScroll
+  const flowSrc = fs.readFileSync(path.resolve('src/renderer/src/components/FlowReader.tsx'), 'utf8')
+  const innerHtmlMatch = /el\.innerHTML\s*=\s*html[\s\S]{0,1200}?\}, \[([^\]]*)\]/.exec(flowSrc)
+  assert.ok(innerHtmlMatch, 'FlowReader innerHTML effect should exist')
+  assert.ok(
+    innerHtmlMatch[0].includes('applyFlowHighlights(el, notesRef.current)'),
+    'FlowReader should synchronously re-apply highlights right after setting innerHTML'
+  )
+  assert.ok(
+    !innerHtmlMatch[1].includes('initialScrollPos') &&
+      !innerHtmlMatch[1].includes('initialReadingPercent') &&
+      !innerHtmlMatch[1].includes('saveScroll'),
+    `FlowReader innerHTML effect must not depend on scroll save props, got: [${innerHtmlMatch[1]}]`
+  )
+
+  // #17: Independent multi-provider storage & legacy migration
+  const {
+    buildInitialModelProviders,
+    mergeModelProviderUpdates,
+    resolveActiveProvider
+  } = await importTypeScript('../src/shared/modelProviders.ts')
+
+  const migratedKnown = buildInitialModelProviders({
+    baseUrl: 'https://api.deepseek.com/v1/',
+    model: 'deepseek-reasoner',
+    fastModel: 'deepseek-chat',
+    encryptedApiKey: 'b64:ds-secret',
+    customModelPresets: [{ id: 'p1', label: 'Relay', baseUrl: 'https://relay.example/v1', model: 'm1', fastModel: 'm2' }]
+  })
+  assert.equal(migratedKnown.activeProviderId, 'deepseek')
+  const dsMigrated = migratedKnown.modelProviders.find((p) => p.id === 'deepseek')
+  assert.equal(dsMigrated.model, 'deepseek-reasoner')
+  assert.equal(dsMigrated.encryptedApiKey, 'b64:ds-secret')
+  assert.ok(migratedKnown.modelProviders.some((p) => p.id === 'p1' && !p.builtin))
+
+  const migratedUnknown = buildInitialModelProviders({
+    baseUrl: 'https://custom-gateway.internal/v1',
+    model: 'my-model',
+    fastModel: 'my-fast',
+    encryptedApiKey: 'b64:gw-secret'
+  })
+  assert.equal(migratedUnknown.activeProviderId, 'custom-legacy')
+  assert.equal(resolveActiveProvider(migratedUnknown.modelProviders, migratedUnknown.activeProviderId).encryptedApiKey, 'b64:gw-secret')
+
+  const afterMultiSave = mergeModelProviderUpdates(
+    migratedKnown.modelProviders,
+    [
+      { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', fastModel: 'gpt-4o-mini', apiKey: 'sk-openai-1', builtin: true },
+      { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', fastModel: 'deepseek-chat', builtin: true },
+      { id: 'custom-1', label: 'Proxy', baseUrl: 'https://proxy.test/v1', model: 'pm', fastModel: 'pf', apiKey: 'sk-proxy-1', builtin: false }
+    ],
+    (plain) => `enc:${plain}`
+  )
+  assert.equal(afterMultiSave.find((p) => p.id === 'openai').encryptedApiKey, 'enc:sk-openai-1')
+  assert.equal(afterMultiSave.find((p) => p.id === 'deepseek').encryptedApiKey, 'b64:ds-secret')
+  assert.equal(afterMultiSave.find((p) => p.id === 'custom-1').encryptedApiKey, 'enc:sk-proxy-1')
+
+  const afterClearOpenAi = mergeModelProviderUpdates(
+    afterMultiSave,
+    [
+      { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', fastModel: 'gpt-4o-mini', clearApiKey: true, builtin: true },
+      { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', fastModel: 'deepseek-chat', builtin: true }
+    ],
+    (plain) => `enc:${plain}`
+  )
+  assert.equal(afterClearOpenAi.find((p) => p.id === 'openai').encryptedApiKey, undefined)
+  assert.equal(afterClearOpenAi.find((p) => p.id === 'deepseek').encryptedApiKey, 'b64:ds-secret')
+
+  const rightDrawerSrc = fs.readFileSync(path.resolve('src/renderer/src/components/RightDrawer.tsx'), 'utf8')
+  const settingsModalSrc = fs.readFileSync(path.resolve('src/renderer/src/components/SettingsModal.tsx'), 'utf8')
+  const llmSrc = fs.readFileSync(path.resolve('src/main/llm.ts'), 'utf8')
+  assert.ok(rightDrawerSrc.includes('tutor-provider-select') && rightDrawerSrc.includes('onSwitchProvider'))
+  assert.ok(settingsModalSrc.includes('modelProviders') && settingsModalSrc.includes('activeProviderId'))
+  assert.ok(llmSrc.includes('getRuntimeConfig(override?.providerId)'))
+})

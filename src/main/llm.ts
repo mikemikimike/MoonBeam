@@ -303,11 +303,14 @@ export class LlmGateway {
   }
 
   async testConnection(override?: AppSettingsUpdate): Promise<TestConnectionResult> {
-    const saved = this.settingsStore.getRuntimeConfig()
+    const saved = this.settingsStore.getRuntimeConfig(override?.providerId)
     const baseUrl = (override?.baseUrl ?? saved.baseUrl).trim()
     const model = (override?.model ?? saved.model).trim()
-    const apiKey =
-      override?.apiKey && override.apiKey.trim() !== '' ? override.apiKey.trim() : saved.apiKey
+    const apiKey = override?.clearApiKey
+      ? ''
+      : override?.apiKey && override.apiKey.trim() !== ''
+        ? override.apiKey.trim()
+        : saved.apiKey
 
     if (!apiKey && !isLocalEndpoint(baseUrl)) {
       return { ok: false, message: '请先填写 API Key 再测试连接。' }
