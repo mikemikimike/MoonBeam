@@ -798,6 +798,11 @@ export const App: React.FC = () => {
                 initialPdfPage={activeDoc.lastPdfPage}
                 initialReadingPercent={activeDoc.readingPercent}
                 notes={notes}
+                activeCapture={
+                  selection?.kind === 'capture' && selection.anchor.kind === 'pdf'
+                    ? selection.anchor
+                    : null
+                }
                 jumpTarget={jumpTarget}
                 pageJumpRequest={pdfPageJump}
                 onFitZoomChange={setPdfFitZoom}
@@ -833,6 +838,9 @@ export const App: React.FC = () => {
                 fontSize={effectiveSettings.fontSize}
                 readerFontFamily={readerStack}
                 captureMode={captureMode}
+                activeCaptureBox={
+                  selection?.kind === 'capture' ? (selection.flowCaptureBox ?? null) : null
+                }
                 initialScrollPos={activeDoc.lastScrollPos}
                 initialReadingPercent={activeDoc.readingPercent}
                 notes={notes}
@@ -865,6 +873,9 @@ export const App: React.FC = () => {
             activeTab={rightTab}
             onTabChange={setRightTab}
             activeDoc={activeDoc}
+            toc={toc}
+            chunks={chunks}
+            currentPdfPage={activeDoc.format === 'pdf' ? pdfPage : undefined}
             customPrompts={settings.customPrompts}
             activeProviderId={settings.activeProviderId}
             modelProviders={settings.modelProviders}

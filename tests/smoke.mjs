@@ -584,3 +584,94 @@ test('Bookshelf delete (#14), flow highlight persistence across scroll saves (#1
   assert.ok(settingsModalSrc.includes('modelProviders') && settingsModalSrc.includes('activeProviderId'))
   assert.ok(llmSrc.includes('getRuntimeConfig(override?.providerId)'))
 })
+
+test('PDF horizontal pan (#22), /models fetch (#19), active capture box (#18), and tutor full-text context (#20)', async () => {
+  // #22: PDF horizontal scroll & panning
+  const pdfCss = fs.readFileSync(path.resolve('src/renderer/src/styles/pdf.css'), 'utf8')
+  const pdfReaderSrc = fs.readFileSync(path.resolve('src/renderer/src/components/PdfReader.tsx'), 'utf8')
+  assert.ok(pdfCss.includes('overflow-x: auto') && pdfCss.includes('width: max-content') && pdfCss.includes('.pdf-reader-stage.is-panning'))
+  assert.ok(
+    pdfReaderSrc.includes('isPanning') &&
+      pdfReaderSrc.includes('spaceHeld') &&
+      pdfReaderSrc.includes('scrollLeft'),
+    'PdfReader should support space/middle-drag and Shift+wheel horizontal panning'
+  )
+
+  // #19: /models fetch IPC, gateway & unfiltered ModelComboInput
+  const llmSrc = fs.readFileSync(path.resolve('src/main/llm.ts'), 'utf8')
+  const ipcSrc = fs.readFileSync(path.resolve('src/main/ipc.ts'), 'utf8')
+  const preloadSrc = fs.readFileSync(path.resolve('src/preload/index.ts'), 'utf8')
+  const settingsModalSrc = fs.readFileSync(path.resolve('src/renderer/src/components/SettingsModal.tsx'), 'utf8')
+  assert.ok(llmSrc.includes('buildModelsUrl') && llmSrc.includes('async fetchModels'))
+  assert.ok(ipcSrc.includes('settings:fetch-llm-models'))
+  assert.ok(preloadSrc.includes('fetchLlmModels'))
+  assert.ok(settingsModalSrc.includes('ModelComboInput') && settingsModalSrc.includes('fetchLlmModels'))
+  assert.ok(!settingsModalSrc.includes('<datalist'), 'SettingsModal must not use native filtered <datalist>')
+
+  // #18: Persistent active capture marquee across PDF & Flow readers
+  const flowReaderSrc = fs.readFileSync(path.resolve('src/renderer/src/components/FlowReader.tsx'), 'utf8')
+  const appSrc = fs.readFileSync(path.resolve('src/renderer/src/App.tsx'), 'utf8')
+  assert.ok(pdfReaderSrc.includes('pdf-active-capture') && pdfReaderSrc.includes('activeCaptureRects'))
+  assert.ok(flowReaderSrc.includes('flowCaptureBox') && flowReaderSrc.includes('flow-active-capture'))
+  assert.ok(appSrc.includes('activeCapture={') && appSrc.includes('activeCaptureBox={'))
+
+  // #20: Tutor full-text context, long-doc degradation, and zero-recall fallback
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null }
+  })
+  try {
+    const { buildDocumentContextForTutor, buildTutorMessages } = await server.ssrLoadModule(
+      '/src/renderer/src/engine/prompts.ts'
+    )
+    const shortChunks = [
+      { id: 'c1', docId: 'd1', chunkIndex: 0, pageNumber: 1, headingPath: '第 1 页', content: 'Attention is all you need.' },
+      { id: 'c2', docId: 'd1', chunkIndex: 1, pageNumber: 2, headingPath: '第 2 页', content: 'Self-attention connects all positions.' }
+    ]
+    const toc = [{ id: 't1', title: 'Introduction', level: 1, pageNumber: 1 }]
+
+    const fullCtx = buildDocumentContextForTutor({
+      toc,
+      allChunks: shortChunks,
+      retrievedChunks: [],
+      outlineMd: null,
+      includeFullText: true,
+      maxFullTextChars: 500
+    })
+    assert.equal(fullCtx.mode, 'full')
+    const fullJoined = fullCtx.sections.join('\n')
+    assert.ok(fullJoined.includes('【文档全文】') && fullJoined.includes('Attention is all you need.'))
+
+    const longCtx = buildDocumentContextForTutor({
+      toc,
+      allChunks: [
+        ...shortChunks,
+        { id: 'c3', docId: 'd1', chunkIndex: 2, pageNumber: 3, headingPath: '第 3 页', content: 'A'.repeat(600) }
+      ],
+      retrievedChunks: [shortChunks[1]],
+      outlineMd: '论文概要',
+      currentPage: 2,
+      includeFullText: true,
+      maxFullTextChars: 300
+    })
+    assert.equal(longCtx.mode, 'degraded')
+    const longJoined = longCtx.sections.join('\n')
+    assert.ok(longJoined.includes('【当前阅读周边正文】') && longJoined.includes('【本地全文检索召回的相关原文】'))
+
+    const fallbackMessages = buildTutorMessages({
+      docTitle: 'Paper',
+      outlineMd: null,
+      toc,
+      allChunks: shortChunks,
+      currentPage: 1,
+      includeFullText: false,
+      retrievedChunks: [],
+      history: [],
+      userQuestion: '这篇论文讲什么'
+    })
+    assert.ok(fallbackMessages[0].content.includes('【文档节选参考】') && fallbackMessages[0].content.includes('Attention is all you need.'))
+  } finally {
+    await server.close()
+  }
+})

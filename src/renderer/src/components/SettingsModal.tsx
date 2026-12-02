@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, FolderOpen, Plus, RotateCcw, X, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, FolderOpen, Plus, RefreshCw, RotateCcw, X, XCircle } from 'lucide-react'
 import { DEFAULT_PROMPTS, PROMPT_META } from '../../../shared/defaultPrompts'
 import { isLocalModelEndpoint } from '../../../shared/modelProviders'
 import type {
@@ -54,6 +54,104 @@ function isProviderReady(p: ProviderDraft): boolean {
   return (p.hasApiKey && !p.clearApiKey) || p.apiKeyInput.trim().length > 0 || isLocalModelEndpoint(p.baseUrl)
 }
 
+interface ModelComboInputProps {
+  value: string
+  models: string[]
+  placeholder: string
+  onChange: (next: string) => void
+}
+
+const ModelComboInput: React.FC<ModelComboInputProps> = ({ value, models, placeholder, onChange }) => {
+  const [open, setOpen] = useState(false)
+  const [filtering, setFiltering] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent): void => {
+      if (e.target instanceof Node && !rootRef.current?.contains(e.target)) {
+        setOpen(false)
+        setFiltering(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
+
+  const query = filtering ? value.trim().toLowerCase() : ''
+  const visibleModels = query
+    ? models.filter((m) => m.toLowerCase().includes(query))
+    : models
+
+  return (
+    <div ref={rootRef} className="font-combobox">
+      <input
+        className={`form-input ${models.length > 0 ? 'model-combo-input' : ''}`}
+        value={value}
+        placeholder={placeholder}
+        onFocus={() => {
+          if (models.length > 0) {
+            setOpen(true)
+            setFiltering(false)
+          }
+        }}
+        onChange={(e) => {
+          onChange(e.target.value)
+          if (models.length > 0) {
+            setOpen(true)
+            setFiltering(true)
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setOpen(false)
+            setFiltering(false)
+          }
+        }}
+      />
+      {models.length > 0 && (
+        <div className="font-combobox-actions">
+          <button
+            type="button"
+            className="font-combobox-btn"
+            aria-label="展开模型列表"
+            title="从已获取列表选择"
+            onClick={() => {
+              setOpen((v) => !v)
+              setFiltering(false)
+            }}
+          >
+            <ChevronDown size={13} />
+          </button>
+        </div>
+      )}
+      {open && models.length > 0 && (
+        <div className="model-dropdown" role="listbox">
+          {visibleModels.length === 0 ? (
+            <div className="font-dropdown-empty">未匹配到模型，可直接保留手动输入</div>
+          ) : (
+            visibleModels.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`font-dropdown-item ${item === value.trim() ? 'active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  onChange(item)
+                  setOpen(false)
+                  setFiltering(false)
+                }}
+              >
+                <span className="font-dropdown-name">{item}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 type SettingsTab = 'model' | 'prompts' | 'appearance' | 'general'
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -92,6 +190,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<TestConnectionResult | null>(null)
+  const [fetchedModelsMap, setFetchedModelsMap] = useState<Record<string, string[]>>({})
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [fetchModelsMsg, setFetchModelsMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const mouseDownOnBackdropRef = useRef(false)
 
@@ -114,6 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTemperature(settings.temperature)
     setMaxTokensInput(settings.maxTokens ? String(settings.maxTokens) : '')
     setTestResult(null)
+    setFetchModelsMsg(null)
     void window.api.getDataDir().then(setDataDir)
     void window.api.getAppVersion().then(setAppVersion)
   }, [open, settings])
@@ -181,6 +283,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTestResult(res)
     } finally {
       setTesting(false)
+    }
+  }
+
+  const handleFetchModels = async (): Promise<void> => {
+    if (!selectedProvider) return
+    setFetchingModels(true)
+    setFetchModelsMsg(null)
+    try {
+      const res = await window.api.fetchLlmModels({
+        providerId: selectedProvider.id,
+        baseUrl: selectedProvider.baseUrl,
+        ...(selectedProvider.apiKeyInput.trim()
+          ? { apiKey: selectedProvider.apiKeyInput.trim() }
+          : {}),
+        ...(selectedProvider.clearApiKey ? { clearApiKey: true } : {})
+      })
+      if (res.ok && res.models.length > 0) {
+        setFetchedModelsMap((prev) => ({ ...prev, [selectedProvider.id]: res.models }))
+      }
+      setFetchModelsMsg({ ok: res.ok, text: res.message })
+    } catch {
+      setFetchModelsMsg({ ok: false, text: '获取模型列表失败，请手动输入模型名称。' })
+    } finally {
+      setFetchingModels(false)
     }
   }
 
@@ -299,6 +425,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => {
                           setSelectedProviderId(p.id)
                           setTestResult(null)
+                          setFetchModelsMsg(null)
                         }}
                       >
                         {ready && <span className="provider-dot" aria-hidden="true" />}
@@ -312,6 +439,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => {
                           setSelectedProviderId(p.id)
                           setTestResult(null)
+                          setFetchModelsMsg(null)
                         }}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
                       >
@@ -453,32 +581,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div className="form-field">
                   <label className="form-label">主力模型</label>
-                  <input
-                    className="form-input"
+                  <ModelComboInput
                     value={selectedProvider.model}
-                    onChange={(e) => updateSelectedProvider({ model: e.target.value })}
+                    models={fetchedModelsMap[selectedProvider.id] ?? []}
+                    onChange={(next) => updateSelectedProvider({ model: next })}
                     placeholder="gpt-4o / gemini-2.5-flash"
                   />
                 </div>
                 <div className="form-field">
                   <label className="form-label">快速模型</label>
-                  <input
-                    className="form-input"
+                  <ModelComboInput
                     value={selectedProvider.fastModel}
-                    onChange={(e) => updateSelectedProvider({ fastModel: e.target.value })}
+                    models={fetchedModelsMap[selectedProvider.id] ?? []}
+                    onChange={(next) => updateSelectedProvider({ fastModel: next })}
                     placeholder="gpt-4o-mini"
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
                 <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => void handleFetchModels()}
+                  disabled={fetchingModels}
+                  title="从当前服务商的 /models 接口获取可用模型列表"
+                >
+                  <RefreshCw size={12} />
+                  <span>{fetchingModels ? '正在获取…' : '获取模型'}</span>
+                </button>
+                <button
+                  type="button"
                   className="btn-secondary btn-sm"
                   onClick={() => void handleTest()}
                   disabled={testing}
                 >
                   {testing ? '正在测试…' : '测试连接'}
                 </button>
+                {fetchModelsMsg && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 12.5,
+                      color: fetchModelsMsg.ok ? 'var(--accent)' : 'var(--danger)'
+                    }}
+                  >
+                    {fetchModelsMsg.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                    <span>{fetchModelsMsg.text}</span>
+                  </span>
+                )}
                 {testResult && (
                   <span
                     style={{

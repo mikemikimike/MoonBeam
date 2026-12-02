@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookmarkPlus,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   Download,
@@ -19,15 +20,17 @@ import { isLocalModelEndpoint } from '../../../shared/modelProviders'
 import type {
   ChatMessage,
   CustomPrompts,
+  DocChunk,
   DocumentAnchor,
   DocumentRecord,
   HighlightColor,
   ModelProviderProfile,
   NoteMarkStyle,
   NoteRecord,
-  SearchSource
+  SearchSource,
+  TocItem
 } from '../../../shared/types'
-import { buildTutorMessages } from '../engine/prompts'
+import { buildTutorMessages, FULL_TEXT_CONTEXT_CHAR_LIMIT } from '../engine/prompts'
 import { MarkdownView } from './MarkdownView'
 
 export interface AttachedTutorContext {
@@ -41,6 +44,9 @@ interface RightDrawerProps {
   activeTab: 'tutor' | 'notes'
   onTabChange: (tab: 'tutor' | 'notes') => void
   activeDoc: DocumentRecord | null
+  toc: TocItem[]
+  chunks: DocChunk[]
+  currentPdfPage?: number
   customPrompts: CustomPrompts
   activeProviderId: string
   modelProviders: ModelProviderProfile[]
@@ -74,6 +80,9 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   activeTab,
   onTabChange,
   activeDoc,
+  toc,
+  chunks,
+  currentPdfPage,
   customPrompts,
   activeProviderId,
   modelProviders,
@@ -93,6 +102,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
 }) => {
   const [input, setInput] = useState('')
   const [enableWebSearch, setEnableWebSearch] = useState(false)
+  const [includeFullText, setIncludeFullText] = useState(true)
   const [isStreaming, setIsStreaming] = useState(false)
   const [streamingText, setStreamingText] = useState('')
   const [streamingStatus, setStreamingStatus] = useState('')
@@ -207,15 +217,23 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     setInput('')
     onClearAttachedContext()
 
-    // Local FTS5 retrieval for cross-chapter context
+    const totalDocChars = chunks.reduce((acc, c) => acc + c.content.length, 0)
+    const canUseFullTextDirect =
+      includeFullText && chunks.length > 0 && totalDocChars <= FULL_TEXT_CONTEXT_CHAR_LIMIT
+
+    // Local FTS5 retrieval (skipped when the whole document fits cleanly into prompt context)
     const querySeed = `${question} ${attachedQuote ?? ''}`.trim()
-    const retrievedChunks = await window.api
-      .searchDocChunks(activeDoc.id, querySeed, 3)
-      .catch(() => [])
+    const retrievedChunks = canUseFullTextDirect
+      ? []
+      : await window.api.searchDocChunks(activeDoc.id, querySeed, 5).catch(() => [])
 
     const messages = buildTutorMessages({
       docTitle: activeDoc.title,
       outlineMd: activeDoc.outlineMd,
+      toc,
+      allChunks: chunks,
+      currentPage: currentPdfPage,
+      includeFullText,
       attachedQuote: attachedQuote ? `${attachedQuote}${priorExplanation}` : priorExplanation || null,
       hasImage: Boolean(attachedImage),
       retrievedChunks,
@@ -254,6 +272,11 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   const otherProviders = modelProviders.filter(
     (p) => !isProviderConfigured(p) && p.id !== activeProviderId
   )
+  const totalDocChars = useMemo(
+    () => chunks.reduce((acc, c) => acc + c.content.length, 0),
+    [chunks]
+  )
+  const isOverFullTextLimit = totalDocChars > FULL_TEXT_CONTEXT_CHAR_LIMIT
 
   return (
     <aside className={`drawer drawer-right ${open ? '' : 'collapsed'}`}>
@@ -279,12 +302,29 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             style={{
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: 6,
               padding: '8px 12px',
               borderBottom: '1px solid var(--border-subtle)',
               fontSize: 12
             }}
           >
+            <button
+              className={`icon-btn ${includeFullText ? 'active' : ''}`}
+              style={{ height: 26, fontSize: 12, flexShrink: 0 }}
+              onClick={() => setIncludeFullText((v) => !v)}
+              title={
+                includeFullText
+                  ? isOverFullTextLimit
+                    ? '文档较长，当前自动降级为「目录 + 导读 + 当前页周边 + 检索片段」'
+                    : '已开启：将完整文档作为上下文发送给模型（短中篇可完整理解全文）'
+                  : '当前仅使用导读与本地关键词检索片段，点击开启全文上下文'
+              }
+            >
+              <BookOpen size={13} />
+              <span>{includeFullText ? (isOverFullTextLimit ? '分段' : '全文') : '仅检索'}</span>
+            </button>
+
             <button
               className={`icon-btn ${enableWebSearch ? 'active' : ''}`}
               style={{ height: 26, fontSize: 12, flexShrink: 0 }}

@@ -22,6 +22,7 @@ interface FlowReaderProps {
   fontSize: number
   readerFontFamily: string
   captureMode: boolean
+  activeCaptureBox?: { left: number; top: number; width: number; height: number } | null
   initialScrollPos: number
   initialReadingPercent: number | null
   notes: NoteRecord[]
@@ -51,6 +52,7 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   fontSize,
   readerFontFamily,
   captureMode,
+  activeCaptureBox,
   initialScrollPos,
   initialReadingPercent,
   notes,
@@ -306,11 +308,23 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
       ? extractSurroundingContext(chunks, blockText, 'explain')
       : ''
 
+    const stage = stageRef.current
+    const stageRect = stage?.getBoundingClientRect()
+    const flowCaptureBox = stage && stageRect
+      ? {
+          left: box.x - stageRect.left + stage.scrollLeft,
+          top: box.y - stageRect.top + stage.scrollTop,
+          width: box.w,
+          height: box.h
+        }
+      : undefined
+
     onSelect({
       kind: 'capture',
       quote: '',
       imagePath: captured.imagePath,
       imageDataUrl: captured.dataUrl,
+      flowCaptureBox,
       anchor,
       surroundingTranslate: surrounding,
       surroundingExplain: surrounding,
@@ -435,6 +449,18 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
           />
         )}
       </article>
+
+      {activeCaptureBox && (
+        <div
+          className="flow-active-capture"
+          style={{
+            left: activeCaptureBox.left,
+            top: activeCaptureBox.top,
+            width: activeCaptureBox.width,
+            height: activeCaptureBox.height
+          }}
+        />
+      )}
 
       {marquee && (
         <div
