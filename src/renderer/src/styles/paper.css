@@ -24,8 +24,20 @@
   word-break: break-word;
 }
 
-.prose-paper > *:first-child {
+.prose-paper > *:first-child,
+.prose-paper > .flow-vsection:first-of-type > *:first-child {
   margin-top: 0;
+}
+
+.flow-vspacer {
+  width: 100%;
+  pointer-events: none;
+  contain: strict;
+}
+
+.flow-vsection {
+  display: flow-root;
+  contain: style;
 }
 
 .prose-paper h1 {

@@ -631,3 +631,252 @@ test('Linux packaging config, AppArmor/purge maintainer scripts, and cross-platf
     'Linux default closeBehavior should be quit'
   )
 })
+
+test('PDF horizontal pan (#22), /models fetch (#19), active capture box (#18), and tutor full-text context (#20)', async () => {
+  // #22: PDF horizontal scroll & panning
+  const pdfCss = fs.readFileSync(path.resolve('src/renderer/src/styles/pdf.css'), 'utf8')
+  const pdfReaderSrc = fs.readFileSync(path.resolve('src/renderer/src/components/PdfReader.tsx'), 'utf8')
+  assert.ok(pdfCss.includes('overflow-x: auto') && pdfCss.includes('width: max-content') && pdfCss.includes('.pdf-reader-stage.is-panning'))
+  assert.ok(
+    pdfReaderSrc.includes('isPanning') &&
+      pdfReaderSrc.includes('spaceHeld') &&
+      pdfReaderSrc.includes('scrollLeft'),
+    'PdfReader should support space/middle-drag and Shift+wheel horizontal panning'
+  )
+
+  // #19: /models fetch IPC, gateway & unfiltered ModelComboInput
+  const llmSrc = fs.readFileSync(path.resolve('src/main/llm.ts'), 'utf8')
+  const ipcSrc = fs.readFileSync(path.resolve('src/main/ipc.ts'), 'utf8')
+  const preloadSrc = fs.readFileSync(path.resolve('src/preload/index.ts'), 'utf8')
+  const settingsModalSrc = fs.readFileSync(path.resolve('src/renderer/src/components/SettingsModal.tsx'), 'utf8')
+  assert.ok(llmSrc.includes('buildModelsUrl') && llmSrc.includes('async fetchModels'))
+  assert.ok(ipcSrc.includes('settings:fetch-llm-models'))
+  assert.ok(preloadSrc.includes('fetchLlmModels'))
+  assert.ok(settingsModalSrc.includes('ModelComboInput') && settingsModalSrc.includes('fetchLlmModels'))
+  assert.ok(!settingsModalSrc.includes('<datalist'), 'SettingsModal must not use native filtered <datalist>')
+
+  // #18: Persistent active capture marquee across PDF & Flow readers
+  const flowReaderSrc = fs.readFileSync(path.resolve('src/renderer/src/components/FlowReader.tsx'), 'utf8')
+  const appSrc = fs.readFileSync(path.resolve('src/renderer/src/App.tsx'), 'utf8')
+  assert.ok(pdfReaderSrc.includes('pdf-active-capture') && pdfReaderSrc.includes('activeCaptureRects'))
+  assert.ok(flowReaderSrc.includes('flowCaptureBox') && flowReaderSrc.includes('flow-active-capture'))
+  assert.ok(appSrc.includes('activeCapture={') && appSrc.includes('activeCaptureBox={'))
+
+  // #20: Tutor full-text context, long-doc degradation, and zero-recall fallback
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null }
+  })
+  try {
+    const { buildDocumentContextForTutor, buildTutorMessages } = await server.ssrLoadModule(
+      '/src/renderer/src/engine/prompts.ts'
+    )
+    const shortChunks = [
+      { id: 'c1', docId: 'd1', chunkIndex: 0, pageNumber: 1, headingPath: '第 1 页', content: 'Attention is all you need.' },
+      { id: 'c2', docId: 'd1', chunkIndex: 1, pageNumber: 2, headingPath: '第 2 页', content: 'Self-attention connects all positions.' }
+    ]
+    const toc = [{ id: 't1', title: 'Introduction', level: 1, pageNumber: 1 }]
+
+    const fullCtx = buildDocumentContextForTutor({
+      toc,
+      allChunks: shortChunks,
+      retrievedChunks: [],
+      outlineMd: null,
+      includeFullText: true,
+      maxFullTextChars: 500
+    })
+    assert.equal(fullCtx.mode, 'full')
+    const fullJoined = fullCtx.sections.join('\n')
+    assert.ok(fullJoined.includes('【文档全文】') && fullJoined.includes('Attention is all you need.'))
+
+    const longCtx = buildDocumentContextForTutor({
+      toc,
+      allChunks: [
+        ...shortChunks,
+        { id: 'c3', docId: 'd1', chunkIndex: 2, pageNumber: 3, headingPath: '第 3 页', content: 'A'.repeat(600) }
+      ],
+      retrievedChunks: [shortChunks[1]],
+      outlineMd: '论文概要',
+      currentPage: 2,
+      includeFullText: true,
+      maxFullTextChars: 300
+    })
+    assert.equal(longCtx.mode, 'degraded')
+    const longJoined = longCtx.sections.join('\n')
+    assert.ok(longJoined.includes('【当前阅读周边正文】') && longJoined.includes('【本地全文检索召回的相关原文】'))
+
+    const fallbackMessages = buildTutorMessages({
+      docTitle: 'Paper',
+      outlineMd: null,
+      toc,
+      allChunks: shortChunks,
+      currentPage: 1,
+      includeFullText: false,
+      retrievedChunks: [],
+      history: [],
+      userQuestion: '这篇论文讲什么'
+    })
+    assert.ok(fallbackMessages[0].content.includes('【文档节选参考】') && fallbackMessages[0].content.includes('Attention is all you need.'))
+  } finally {
+    await server.close()
+  }
+})
+
+test('Resizable drawers (#24) and draggable/resizable floating right drawer (#23)', async () => {
+  const {
+    clampDrawerWidths,
+    clampFloatingRect,
+    resizeFloatingRect,
+    DEFAULT_FLOATING_RECT,
+    MIN_CENTER_READER_WIDTH,
+    MIN_FLOATING_WIDTH,
+    MIN_FLOATING_HEIGHT,
+    MIN_LEFT_DRAWER_WIDTH,
+    MIN_RIGHT_DRAWER_WIDTH
+  } = await importTypeScript('../src/renderer/src/engine/workspaceLayout.ts')
+
+  // #24: Clamping protects minimum center reader space and honors min/max bounds
+  const wide = clampDrawerWidths({
+    leftWidth: 420,
+    rightWidth: 480,
+    leftOpen: true,
+    rightOpen: true,
+    rightFloating: false,
+    containerWidth: 1400
+  })
+  assert.equal(wide.leftWidth, 420)
+  assert.equal(wide.rightWidth, 480)
+
+  const tight = clampDrawerWidths({
+    leftWidth: 500,
+    rightWidth: 550,
+    leftOpen: true,
+    rightOpen: true,
+    rightFloating: false,
+    containerWidth: 960
+  })
+  assert.ok(960 - tight.leftWidth - tight.rightWidth >= MIN_CENTER_READER_WIDTH - 20)
+  assert.ok(tight.leftWidth >= MIN_LEFT_DRAWER_WIDTH && tight.rightWidth >= MIN_RIGHT_DRAWER_WIDTH)
+
+  // #23: Floating rect resolves right-aligned defaults, clamps on shrink, and preserves opposite edges on min resize
+  const initialFloat = clampFloatingRect(DEFAULT_FLOATING_RECT, { width: 1200, height: 800 })
+  assert.equal(initialFloat.x, 1200 - DEFAULT_FLOATING_RECT.width - 18)
+
+  const shrunkFloat = clampFloatingRect({ x: 950, y: 650, width: 500, height: 600 }, { width: 700, height: 500 })
+  assert.ok(shrunkFloat.x >= 8 && shrunkFloat.x + shrunkFloat.width <= 692)
+  assert.ok(shrunkFloat.y >= 8 && shrunkFloat.y + shrunkFloat.height <= 492)
+
+  const resizedSe = resizeFloatingRect(
+    { x: 100, y: 80, width: 380, height: 420 },
+    'se',
+    40,
+    60,
+    { width: 1000, height: 800 }
+  )
+  assert.deepEqual(resizedSe, { x: 100, y: 80, width: 420, height: 480 })
+
+  const resizedNwClamp = resizeFloatingRect(
+    { x: 200, y: 150, width: 340, height: 350 },
+    'nw',
+    200,
+    200,
+    { width: 1000, height: 800 }
+  )
+  assert.equal(resizedNwClamp.width, MIN_FLOATING_WIDTH)
+  assert.equal(resizedNwClamp.height, MIN_FLOATING_HEIGHT)
+  assert.equal(resizedNwClamp.x + resizedNwClamp.width, 540)
+  assert.equal(resizedNwClamp.y + resizedNwClamp.height, 500)
+
+  const appSrc = fs.readFileSync(path.resolve('src/renderer/src/App.tsx'), 'utf8')
+  const rightDrawerSrc = fs.readFileSync(path.resolve('src/renderer/src/components/RightDrawer.tsx'), 'utf8')
+  const globalCss = fs.readFileSync(path.resolve('src/renderer/src/styles/global.css'), 'utf8')
+  assert.ok(
+    appSrc.includes('drawer-resizer') &&
+      appSrc.includes('ResizeObserver') &&
+      appSrc.includes('isFloating={') &&
+      appSrc.includes('onToggleFloating={') &&
+      appSrc.includes('onResetFloating={')
+  )
+  assert.ok(
+    rightDrawerSrc.includes('is-floating') &&
+      rightDrawerSrc.includes('floating-resize-handle') &&
+      !rightDrawerSrc.includes('.scrollIntoView(')
+  )
+  assert.ok(globalCss.includes('.drawer-resizer') && globalCss.includes('.drawer-right.is-floating'))
+})
+
+test('Viewport virtualization for large flow documents (#25)', async () => {
+  const {
+    buildHeightMetrics,
+    computeVisibleRange,
+    estimateSectionHeight,
+    findSectionForBlockIndex,
+    findSectionForHeadingId
+  } = await importTypeScript('../src/renderer/src/engine/flowVirtualizer.ts')
+
+  // Build 500 synthetic sections (~5,000 blocks)
+  const sections = Array.from({ length: 500 }, (_, i) => ({
+    index: i,
+    html: `<p data-block-index="${i * 10}">Section ${i}</p>`,
+    minBlockIndex: i * 10,
+    maxBlockIndex: i * 10 + 9,
+    headingIds: i % 10 === 0 ? [`h-${i}`] : [],
+    charCount: 1600,
+    elementCount: 8,
+    hasHeavyBlock: i % 25 === 0
+  }))
+
+  const measured = new Map([[12, 420]])
+  const metrics = buildHeightMetrics(sections, measured, { fontSize: 16, contentWidth: 660 })
+  assert.equal(metrics.heights[12], 420)
+  assert.ok(metrics.totalHeight > 50000)
+
+  const midScroll = Math.round(metrics.totalHeight * 0.5)
+  const range = computeVisibleRange({
+    offsets: metrics.offsets,
+    heights: metrics.heights,
+    totalHeight: metrics.totalHeight,
+    scrollTop: midScroll,
+    viewportHeight: 800
+  })
+
+  const mountedCount = range.endIndex - range.startIndex + 1
+  assert.ok(mountedCount > 0 && mountedCount < 25, `Expected small mounted window, got ${mountedCount}`)
+  assert.ok(range.topSpacerHeight > 0 && range.bottomSpacerHeight > 0)
+  let mountedHeightSum = 0
+  for (let i = range.startIndex; i <= range.endIndex; i++) mountedHeightSum += metrics.heights[i]
+  assert.equal(range.topSpacerHeight + mountedHeightSum + range.bottomSpacerHeight, metrics.totalHeight)
+
+  // Pinned section index guarantees jump target mounts even outside overscan
+  const pinnedRange = computeVisibleRange({
+    offsets: metrics.offsets,
+    heights: metrics.heights,
+    totalHeight: metrics.totalHeight,
+    scrollTop: 0,
+    viewportHeight: 800,
+    pinnedSectionIndex: 420
+  })
+  assert.ok(pinnedRange.startIndex <= 420 && pinnedRange.endIndex >= 420)
+
+  assert.equal(findSectionForBlockIndex(sections, 255), 25)
+  assert.equal(findSectionForHeadingId(sections, 'h-300'), 300)
+
+  const smallH = estimateSectionHeight(sections[0], { fontSize: 14, contentWidth: 660 })
+  const largeH = estimateSectionHeight(sections[0], { fontSize: 22, contentWidth: 660 })
+  assert.ok(largeH > smallH)
+
+  const parserSrc = fs.readFileSync(path.resolve('src/renderer/src/engine/docParser.ts'), 'utf8')
+  const flowSrc = fs.readFileSync(path.resolve('src/renderer/src/components/FlowReader.tsx'), 'utf8')
+  const paperCss = fs.readFileSync(path.resolve('src/renderer/src/styles/paper.css'), 'utf8')
+  assert.ok(parserSrc.includes('FlowVirtualSection') && parserSrc.includes('sections,'))
+  assert.ok(
+    flowSrc.includes('VirtualSectionView') &&
+      flowSrc.includes('computeVisibleRange') &&
+      flowSrc.includes('flow-vspacer') &&
+      flowSrc.includes('findSectionForBlockIndex') &&
+      flowSrc.includes('findSectionForHeadingId') &&
+      !flowSrc.includes('.scrollIntoView(')
+  )
+  assert.ok(paperCss.includes('.flow-vspacer') && paperCss.includes('.flow-vsection'))
+})

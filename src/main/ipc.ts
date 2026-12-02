@@ -353,6 +353,9 @@ export function registerIpcHandlers(deps: RegisterIpcDeps): void {
   ipcMain.handle('settings:test-llm', (_e, override?: AppSettingsUpdate) =>
     llm.testConnection(override)
   )
+  ipcMain.handle('settings:fetch-llm-models', (_e, override?: AppSettingsUpdate) =>
+    llm.fetchModels(override)
+  )
   ipcMain.handle('settings:open-data-dir', async () => {
     await shell.openPath(paths.rootDir)
   })

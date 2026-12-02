@@ -19,6 +19,7 @@ export interface PopoverSelectionPayload {
   surroundingExplain: string
   imagePath?: string
   imageDataUrl?: string
+  flowCaptureBox?: { left: number; top: number; width: number; height: number }
   rect: { left: number; top: number; right: number; bottom: number }
 }
 

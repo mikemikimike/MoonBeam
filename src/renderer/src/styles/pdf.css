@@ -1,11 +1,31 @@
 .pdf-reader-stage {
   scrollbar-gutter: stable;
+  overflow-x: auto;
+}
+
+.pdf-reader-stage.is-pan-ready {
+  cursor: grab;
+  user-select: none;
+}
+
+.pdf-reader-stage.is-panning {
+  cursor: grabbing;
+  user-select: none;
+  scroll-behavior: auto;
+}
+
+.pdf-reader-stage.is-pan-ready .pdf-text-layer,
+.pdf-reader-stage.is-panning .pdf-text-layer {
+  pointer-events: none;
+  cursor: inherit;
 }
 
 .pdf-stack {
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: max-content;
+  min-width: 100%;
   gap: 20px;
   padding-bottom: 40px;
 }
@@ -157,6 +177,17 @@
   pointer-events: none;
 }
 
+/* Active capture box retained while recognition popover is open */
+.pdf-active-capture {
+  position: absolute;
+  z-index: 4;
+  border: 2px solid var(--accent);
+  background: var(--accent-marquee);
+  border-radius: 3px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
 .pdf-page-badge {
   position: absolute;
   right: 10px;
@@ -189,6 +220,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: max-content;
+  min-width: 100%;
   gap: 18px;
   padding-bottom: 48px;
 }

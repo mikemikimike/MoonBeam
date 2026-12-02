@@ -4,7 +4,7 @@
   <p><strong>A "Paper-First, Tools-Hidden" immersive AI study workspace — point-and-ask, annotate in place, and dismiss without friction across <code>.pdf</code>, <code>.md</code>, <code>.docx</code>, and <code>.txt</code>.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.2-2f5e4e?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v1.0.3-2f5e4e?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Ubuntu%2022%2F24%2F26-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
@@ -137,8 +137,8 @@ flowchart LR
 
 ### Download or Build (`Windows 10/11` & `Ubuntu 22.04 / 24.04 / 26.04`, `Node.js >= 22`)
 
-- **Windows**: Download **`MoonBeam Setup 1.0.2.exe`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
-- **Linux (Ubuntu 22.04 / 24.04 / 26.04 `amd64`)**: Install the `.deb` package via `sudo apt install ./moonbeam_1.0.2_amd64.deb` (and clean removal via `sudo apt purge moonbeam`).
+- **Windows**: Download **`MoonBeam Setup 1.0.3.exe`** from [GitHub Releases](https://github.com/yelle233/MoonBeam/releases).
+- **Linux (Ubuntu 22.04 / 24.04 / 26.04 `amd64`)**: Install the `.deb` package via `sudo apt install ./moonbeam_1.0.3_amd64.deb` (and clean removal via `sudo apt purge moonbeam`).
 - Or build from source:
 
 ```bash

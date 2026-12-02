@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookmarkPlus,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   Download,
@@ -8,6 +9,9 @@ import {
   Globe,
   Highlighter,
   MapPin,
+  Move,
+  PanelRight,
+  RotateCcw,
   Send,
   Square,
   Trash2,
@@ -19,16 +23,26 @@ import { isLocalModelEndpoint } from '../../../shared/modelProviders'
 import type {
   ChatMessage,
   CustomPrompts,
+  DocChunk,
   DocumentAnchor,
   DocumentRecord,
   HighlightColor,
   ModelProviderProfile,
   NoteMarkStyle,
   NoteRecord,
-  SearchSource
+  SearchSource,
+  TocItem
 } from '../../../shared/types'
-import { buildTutorMessages } from '../engine/prompts'
+import { buildTutorMessages, FULL_TEXT_CONTEXT_CHAR_LIMIT } from '../engine/prompts'
+import {
+  clampFloatingRect,
+  resizeFloatingRect,
+  type FloatingDrawerRect,
+  type ResizeDirection
+} from '../engine/workspaceLayout'
 import { MarkdownView } from './MarkdownView'
+
+const FLOATING_RESIZE_DIRS: ResizeDirection[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 export interface AttachedTutorContext {
   quoteText: string | null
@@ -41,6 +55,9 @@ interface RightDrawerProps {
   activeTab: 'tutor' | 'notes'
   onTabChange: (tab: 'tutor' | 'notes') => void
   activeDoc: DocumentRecord | null
+  toc: TocItem[]
+  chunks: DocChunk[]
+  currentPdfPage?: number
   customPrompts: CustomPrompts
   activeProviderId: string
   modelProviders: ModelProviderProfile[]
@@ -67,6 +84,13 @@ interface RightDrawerProps {
   onDeleteNote: (id: string) => Promise<void>
   onJumpToNote: (note: NoteRecord) => void
   onExportNotes: () => Promise<void>
+  isFloating: boolean
+  floatingRect: FloatingDrawerRect
+  workspaceBounds: { width: number; height: number }
+  onToggleFloating: () => void
+  onFloatingRectChange: (rect: FloatingDrawerRect, commit?: boolean) => void
+  onResetFloating: () => void
+  onCloseDrawer: () => void
 }
 
 export const RightDrawer: React.FC<RightDrawerProps> = ({
@@ -74,6 +98,9 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   activeTab,
   onTabChange,
   activeDoc,
+  toc,
+  chunks,
+  currentPdfPage,
   customPrompts,
   activeProviderId,
   modelProviders,
@@ -89,10 +116,19 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   onUpdateNote,
   onDeleteNote,
   onJumpToNote,
-  onExportNotes
+  onExportNotes,
+  isFloating,
+  floatingRect,
+  workspaceBounds,
+  onToggleFloating,
+  onFloatingRectChange,
+  onResetFloating,
+  onCloseDrawer
 }) => {
   const [input, setInput] = useState('')
   const [enableWebSearch, setEnableWebSearch] = useState(false)
+  const [includeFullText, setIncludeFullText] = useState(true)
+  const [isInteracting, setIsInteracting] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [streamingText, setStreamingText] = useState('')
   const [streamingStatus, setStreamingStatus] = useState('')
@@ -106,10 +142,17 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   const activeReqRef = useRef<string | null>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
   const activeDocIdRef = useRef<string | null>(null)
+  const dragCleanupRef = useRef<(() => void) | null>(null)
   const pendingSaveMetaRef = useRef<{ quoteText: string | null; imagePath: string | null }>({
     quoteText: null,
     imagePath: null
   })
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.()
+    }
+  }, [])
 
   useEffect(() => {
     activeDocIdRef.current = activeDoc?.id ?? null
@@ -207,15 +250,23 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     setInput('')
     onClearAttachedContext()
 
-    // Local FTS5 retrieval for cross-chapter context
+    const totalDocChars = chunks.reduce((acc, c) => acc + c.content.length, 0)
+    const canUseFullTextDirect =
+      includeFullText && chunks.length > 0 && totalDocChars <= FULL_TEXT_CONTEXT_CHAR_LIMIT
+
+    // Local FTS5 retrieval (skipped when the whole document fits cleanly into prompt context)
     const querySeed = `${question} ${attachedQuote ?? ''}`.trim()
-    const retrievedChunks = await window.api
-      .searchDocChunks(activeDoc.id, querySeed, 3)
-      .catch(() => [])
+    const retrievedChunks = canUseFullTextDirect
+      ? []
+      : await window.api.searchDocChunks(activeDoc.id, querySeed, 5).catch(() => [])
 
     const messages = buildTutorMessages({
       docTitle: activeDoc.title,
       outlineMd: activeDoc.outlineMd,
+      toc,
+      allChunks: chunks,
+      currentPage: currentPdfPage,
+      includeFullText,
       attachedQuote: attachedQuote ? `${attachedQuote}${priorExplanation}` : priorExplanation || null,
       hasImage: Boolean(attachedImage),
       retrievedChunks,
@@ -254,23 +305,159 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   const otherProviders = modelProviders.filter(
     (p) => !isProviderConfigured(p) && p.id !== activeProviderId
   )
+  const totalDocChars = useMemo(
+    () => chunks.reduce((acc, c) => acc + c.content.length, 0),
+    [chunks]
+  )
+  const isOverFullTextLimit = totalDocChars > FULL_TEXT_CONTEXT_CHAR_LIMIT
+
+  const startFloatingDrag = (e: React.MouseEvent<HTMLDivElement>): void => {
+    if (!isFloating || e.button !== 0) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('button, input, select, a')) return
+    e.preventDefault()
+    dragCleanupRef.current?.()
+
+    const startX = e.clientX
+    const startY = e.clientY
+    const startRect = { ...floatingRect }
+    let latestRect = startRect
+    setIsInteracting(true)
+
+    const onMouseMove = (ev: MouseEvent): void => {
+      latestRect = clampFloatingRect(
+        {
+          ...startRect,
+          x: startRect.x + (ev.clientX - startX),
+          y: startRect.y + (ev.clientY - startY)
+        },
+        workspaceBounds
+      )
+      onFloatingRectChange(latestRect, false)
+    }
+    const finish = (): void => {
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', finish)
+      window.removeEventListener('blur', finish)
+      dragCleanupRef.current = null
+      setIsInteracting(false)
+      onFloatingRectChange(latestRect, true)
+    }
+    dragCleanupRef.current = finish
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', finish)
+    window.addEventListener('blur', finish)
+  }
+
+  const startFloatingResize = (dir: ResizeDirection, e: React.MouseEvent<HTMLDivElement>): void => {
+    if (!isFloating || e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragCleanupRef.current?.()
+
+    const startX = e.clientX
+    const startY = e.clientY
+    const startRect = { ...floatingRect }
+    let latestRect = startRect
+    setIsInteracting(true)
+
+    const onMouseMove = (ev: MouseEvent): void => {
+      latestRect = resizeFloatingRect(
+        startRect,
+        dir,
+        ev.clientX - startX,
+        ev.clientY - startY,
+        workspaceBounds
+      )
+      onFloatingRectChange(latestRect, false)
+    }
+    const finish = (): void => {
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', finish)
+      window.removeEventListener('blur', finish)
+      dragCleanupRef.current = null
+      setIsInteracting(false)
+      onFloatingRectChange(latestRect, true)
+    }
+    dragCleanupRef.current = finish
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', finish)
+    window.addEventListener('blur', finish)
+  }
 
   return (
-    <aside className={`drawer drawer-right ${open ? '' : 'collapsed'}`}>
-      <div className="drawer-tabs">
-        <button
-          className={`drawer-tab-btn ${activeTab === 'tutor' ? 'active' : ''}`}
-          onClick={() => onTabChange('tutor')}
+    <aside
+      className={`drawer drawer-right ${isFloating ? 'is-floating' : ''} ${
+        isInteracting ? 'is-interacting' : ''
+      } ${open ? '' : 'collapsed'}`}
+      style={
+        isFloating
+          ? {
+              left: floatingRect.x,
+              top: floatingRect.y,
+              width: floatingRect.width,
+              height: floatingRect.height
+            }
+          : undefined
+      }
+    >
+      <div className="drawer-inner">
+        <div
+          className={`drawer-tabs ${isFloating ? 'is-draggable' : ''}`}
+          onMouseDown={startFloatingDrag}
+          onDoubleClick={(e) => {
+            if (!isFloating) return
+            const target = e.target as HTMLElement | null
+            if (!target?.closest('button')) onResetFloating()
+          }}
+          title={isFloating ? '拖动移动悬浮窗，双击空白处恢复默认位置与大小' : undefined}
         >
-          问答
-        </button>
-        <button
-          className={`drawer-tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
-          onClick={() => onTabChange('notes')}
-        >
-          笔记 ({notes.length})
-        </button>
-      </div>
+          <button
+            className={`drawer-tab-btn ${activeTab === 'tutor' ? 'active' : ''}`}
+            onClick={() => onTabChange('tutor')}
+          >
+            问答
+          </button>
+          <button
+            className={`drawer-tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
+            onClick={() => onTabChange('notes')}
+          >
+            笔记 ({notes.length})
+          </button>
+          <div className="drawer-header-actions">
+            {isFloating && (
+              <button
+                type="button"
+                className="icon-btn drawer-header-icon-btn"
+                onClick={onResetFloating}
+                title="恢复悬浮窗默认位置与大小"
+                aria-label="恢复默认位置与大小"
+              >
+                <RotateCcw size={13} />
+              </button>
+            )}
+            <button
+              type="button"
+              className={`icon-btn drawer-header-icon-btn ${isFloating ? 'active' : ''}`}
+              onClick={onToggleFloating}
+              title={isFloating ? '停靠到右侧栏' : '切换为可移动悬浮窗'}
+              aria-label={isFloating ? '停靠到右侧栏' : '切换为可移动悬浮窗'}
+            >
+              {isFloating ? <PanelRight size={13} /> : <Move size={13} />}
+            </button>
+            {isFloating && (
+              <button
+                type="button"
+                className="icon-btn drawer-header-icon-btn"
+                onClick={onCloseDrawer}
+                title="关闭悬浮窗"
+                aria-label="关闭悬浮窗"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
 
       {activeTab === 'tutor' ? (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -279,12 +466,29 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             style={{
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: 6,
               padding: '8px 12px',
               borderBottom: '1px solid var(--border-subtle)',
               fontSize: 12
             }}
           >
+            <button
+              className={`icon-btn ${includeFullText ? 'active' : ''}`}
+              style={{ height: 26, fontSize: 12, flexShrink: 0 }}
+              onClick={() => setIncludeFullText((v) => !v)}
+              title={
+                includeFullText
+                  ? isOverFullTextLimit
+                    ? '文档较长，当前自动降级为「目录 + 导读 + 当前页周边 + 检索片段」'
+                    : '已开启：将完整文档作为上下文发送给模型（短中篇可完整理解全文）'
+                  : '当前仅使用导读与本地关键词检索片段，点击开启全文上下文'
+              }
+            >
+              <BookOpen size={13} />
+              <span>{includeFullText ? (isOverFullTextLimit ? '分段' : '全文') : '仅检索'}</span>
+            </button>
+
             <button
               className={`icon-btn ${enableWebSearch ? 'active' : ''}`}
               style={{ height: 26, fontSize: 12, flexShrink: 0 }}
@@ -805,6 +1009,17 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           </div>
         </div>
       )}
+      </div>
+
+      {isFloating &&
+        open &&
+        FLOATING_RESIZE_DIRS.map((dir) => (
+          <div
+            key={dir}
+            className={`floating-resize-handle dir-${dir}`}
+            onMouseDown={(e) => startFloatingResize(dir, e)}
+          />
+        ))}
     </aside>
   )
 }

@@ -290,6 +290,12 @@ export interface TestConnectionResult {
   message: string
 }
 
+export interface FetchModelsResult {
+  ok: boolean
+  models: string[]
+  message: string
+}
+
 export interface ExportNotesResult {
   canceled: boolean
   filePath?: string
@@ -333,6 +339,7 @@ export interface BanduApi {
   getSettings: () => Promise<AppSettings>
   saveSettings: (patch: AppSettingsUpdate) => Promise<AppSettings>
   testLlmConnection: (override?: AppSettingsUpdate) => Promise<TestConnectionResult>
+  fetchLlmModels: (override?: AppSettingsUpdate) => Promise<FetchModelsResult>
   getDataDir: () => Promise<string>
   openDataDir: () => Promise<void>
   getAppVersion: () => Promise<string>
