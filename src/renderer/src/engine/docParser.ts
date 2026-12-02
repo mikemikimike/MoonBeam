@@ -2,9 +2,11 @@ import katex from 'katex'
 import mammoth from 'mammoth'
 import { marked } from 'marked'
 import type { DocChunkInput, DocFormat, TocItem } from '../../../shared/types'
+import type { FlowVirtualSection } from './flowVirtualizer'
 
 export interface ParsedFlowDocument {
   html: string
+  sections: FlowVirtualSection[]
   toc: TocItem[]
   chunks: DocChunkInput[]
   plainTextLength: number
@@ -206,8 +208,91 @@ function postProcessHtmlAndExtractChunks(rawHtml: string): ParsedFlowDocument {
     })
   }
 
+  // Group top-level children into bounded sections for viewport virtualization
+  const sections: FlowVirtualSection[] = []
+  let batchEls: HTMLElement[] = []
+  let batchChars = 0
+  let batchHeavy = false
+  let lastSeenBlock = 0
+
+  const flushBatch = (): void => {
+    if (batchEls.length === 0) return
+    let minBlock = Number.POSITIVE_INFINITY
+    let maxBlock = -1
+    const headingIds: string[] = []
+    const htmlParts: string[] = []
+
+    for (const el of batchEls) {
+      if (el.hasAttribute('data-block-index')) {
+        const idx = Number(el.getAttribute('data-block-index') ?? '0')
+        if (idx < minBlock) minBlock = idx
+        if (idx > maxBlock) maxBlock = idx
+      }
+      el.querySelectorAll('[data-block-index]').forEach((node) => {
+        const idx = Number(node.getAttribute('data-block-index') ?? '0')
+        if (idx < minBlock) minBlock = idx
+        if (idx > maxBlock) maxBlock = idx
+      })
+      if (el.matches('h1[id], h2[id], h3[id], h4[id]') && el.id) {
+        headingIds.push(el.id)
+      }
+      el.querySelectorAll('h1[id], h2[id], h3[id], h4[id]').forEach((h) => {
+        if (h.id) headingIds.push(h.id)
+      })
+      htmlParts.push(el.outerHTML)
+    }
+
+    if (maxBlock < 0) {
+      minBlock = lastSeenBlock
+      maxBlock = lastSeenBlock
+    } else {
+      lastSeenBlock = maxBlock
+    }
+
+    sections.push({
+      index: sections.length,
+      html: htmlParts.join('\n'),
+      minBlockIndex: minBlock,
+      maxBlockIndex: maxBlock,
+      headingIds,
+      charCount: batchChars,
+      elementCount: batchEls.length,
+      hasHeavyBlock: batchHeavy
+    })
+
+    batchEls = []
+    batchChars = 0
+    batchHeavy = false
+  }
+
+  for (const child of Array.from(root.children)) {
+    const el = child as HTMLElement
+    const tag = el.tagName.toLowerCase()
+    const isMajorHeading = tag === 'h1' || tag === 'h2'
+    if (
+      batchEls.length > 0 &&
+      (batchEls.length >= 10 || batchChars >= 2200 || (isMajorHeading && batchEls.length >= 4))
+    ) {
+      flushBatch()
+    }
+    const textLen = (el.textContent || '').trim().length
+    batchEls.push(el)
+    batchChars += textLen
+    if (
+      tag === 'pre' ||
+      tag === 'table' ||
+      tag === 'img' ||
+      el.classList.contains('bandu-math-block') ||
+      el.querySelector('pre, table, img, .bandu-math-block') !== null
+    ) {
+      batchHeavy = true
+    }
+  }
+  flushBatch()
+
   return {
     html: root.innerHTML,
+    sections,
     toc,
     chunks,
     plainTextLength: totalChars

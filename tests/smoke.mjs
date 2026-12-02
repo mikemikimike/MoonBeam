@@ -758,3 +758,78 @@ test('Resizable drawers (#24) and draggable/resizable floating right drawer (#23
   )
   assert.ok(globalCss.includes('.drawer-resizer') && globalCss.includes('.drawer-right.is-floating'))
 })
+
+test('Viewport virtualization for large flow documents (#25)', async () => {
+  const {
+    buildHeightMetrics,
+    computeVisibleRange,
+    estimateSectionHeight,
+    findSectionForBlockIndex,
+    findSectionForHeadingId
+  } = await importTypeScript('../src/renderer/src/engine/flowVirtualizer.ts')
+
+  // Build 500 synthetic sections (~5,000 blocks)
+  const sections = Array.from({ length: 500 }, (_, i) => ({
+    index: i,
+    html: `<p data-block-index="${i * 10}">Section ${i}</p>`,
+    minBlockIndex: i * 10,
+    maxBlockIndex: i * 10 + 9,
+    headingIds: i % 10 === 0 ? [`h-${i}`] : [],
+    charCount: 1600,
+    elementCount: 8,
+    hasHeavyBlock: i % 25 === 0
+  }))
+
+  const measured = new Map([[12, 420]])
+  const metrics = buildHeightMetrics(sections, measured, { fontSize: 16, contentWidth: 660 })
+  assert.equal(metrics.heights[12], 420)
+  assert.ok(metrics.totalHeight > 50000)
+
+  const midScroll = Math.round(metrics.totalHeight * 0.5)
+  const range = computeVisibleRange({
+    offsets: metrics.offsets,
+    heights: metrics.heights,
+    totalHeight: metrics.totalHeight,
+    scrollTop: midScroll,
+    viewportHeight: 800
+  })
+
+  const mountedCount = range.endIndex - range.startIndex + 1
+  assert.ok(mountedCount > 0 && mountedCount < 25, `Expected small mounted window, got ${mountedCount}`)
+  assert.ok(range.topSpacerHeight > 0 && range.bottomSpacerHeight > 0)
+  let mountedHeightSum = 0
+  for (let i = range.startIndex; i <= range.endIndex; i++) mountedHeightSum += metrics.heights[i]
+  assert.equal(range.topSpacerHeight + mountedHeightSum + range.bottomSpacerHeight, metrics.totalHeight)
+
+  // Pinned section index guarantees jump target mounts even outside overscan
+  const pinnedRange = computeVisibleRange({
+    offsets: metrics.offsets,
+    heights: metrics.heights,
+    totalHeight: metrics.totalHeight,
+    scrollTop: 0,
+    viewportHeight: 800,
+    pinnedSectionIndex: 420
+  })
+  assert.ok(pinnedRange.startIndex <= 420 && pinnedRange.endIndex >= 420)
+
+  assert.equal(findSectionForBlockIndex(sections, 255), 25)
+  assert.equal(findSectionForHeadingId(sections, 'h-300'), 300)
+
+  const smallH = estimateSectionHeight(sections[0], { fontSize: 14, contentWidth: 660 })
+  const largeH = estimateSectionHeight(sections[0], { fontSize: 22, contentWidth: 660 })
+  assert.ok(largeH > smallH)
+
+  const parserSrc = fs.readFileSync(path.resolve('src/renderer/src/engine/docParser.ts'), 'utf8')
+  const flowSrc = fs.readFileSync(path.resolve('src/renderer/src/components/FlowReader.tsx'), 'utf8')
+  const paperCss = fs.readFileSync(path.resolve('src/renderer/src/styles/paper.css'), 'utf8')
+  assert.ok(parserSrc.includes('FlowVirtualSection') && parserSrc.includes('sections,'))
+  assert.ok(
+    flowSrc.includes('VirtualSectionView') &&
+      flowSrc.includes('computeVisibleRange') &&
+      flowSrc.includes('flow-vspacer') &&
+      flowSrc.includes('findSectionForBlockIndex') &&
+      flowSrc.includes('findSectionForHeadingId') &&
+      !flowSrc.includes('.scrollIntoView(')
+  )
+  assert.ok(paperCss.includes('.flow-vspacer') && paperCss.includes('.flow-vsection'))
+})

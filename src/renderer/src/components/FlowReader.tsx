@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   DocChunkInput,
   DocFormat,
@@ -9,6 +9,16 @@ import type {
 } from '../../../shared/types'
 import { applyFlowHighlights, buildFlowAnchor, jumpToFlowAnchor } from '../engine/anchorUtils'
 import { extractSurroundingContext, parseFlowDocument } from '../engine/docParser'
+import {
+  buildHeightMetrics,
+  computeVisibleRange,
+  findSectionForBlockIndex,
+  findSectionForHeadingId,
+  VIRTUALIZE_MIN_SECTIONS,
+  type FlowHeightMetrics,
+  type FlowVirtualSection,
+  type FlowVisibleRange
+} from '../engine/flowVirtualizer'
 import { getRestoredScrollTop, getScrollReadingPercent } from '../engine/readingPercent'
 import { useScrollSave } from '../engine/useScrollSave'
 import type { PopoverSelectionPayload } from './SelectionPopover'
@@ -43,6 +53,54 @@ interface MarqueeBox {
   h: number
 }
 
+interface VirtualSectionViewProps {
+  section: FlowVirtualSection
+  notes: NoteRecord[]
+  layoutKey: string
+  onMeasure: (index: number, height: number) => void
+}
+
+const VirtualSectionView: React.FC<VirtualSectionViewProps> = React.memo(
+  ({ section, notes, layoutKey, onMeasure }) => {
+    const elRef = useRef<HTMLDivElement>(null)
+    const notesRef = useRef(notes)
+    const onMeasureRef = useRef(onMeasure)
+    notesRef.current = notes
+    onMeasureRef.current = onMeasure
+
+    // Write section HTML once per section parse so scroll/zoom never wipes injected <mark> tags
+    useLayoutEffect(() => {
+      const el = elRef.current
+      if (!el) return
+      el.innerHTML = section.html
+      applyFlowHighlights(el, notesRef.current)
+    }, [section.html])
+
+    useLayoutEffect(() => {
+      const el = elRef.current
+      if (!el) return
+      applyFlowHighlights(el, notes)
+    }, [section.html, notes])
+
+    useLayoutEffect(() => {
+      const el = elRef.current
+      if (!el) return
+      const measure = (): void => {
+        const h = Math.round(el.getBoundingClientRect().height || el.offsetHeight)
+        if (h > 0) onMeasureRef.current(section.index, h)
+      }
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(el)
+      return () => observer.disconnect()
+    }, [section.index, section.html, layoutKey])
+
+    return <div ref={elRef} className="flow-vsection" data-section-index={section.index} />
+  }
+)
+
+VirtualSectionView.displayName = 'VirtualSectionView'
+
 export const FlowReader: React.FC<FlowReaderProps> = ({
   docId,
   format,
@@ -71,10 +129,21 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   const hoveredNoteIdRef = useRef<string | null>(null)
   const dragStartRef = useRef<{ x: number; y: number } | null>(null)
   const [html, setHtml] = useState<string>('')
+  const [sections, setSections] = useState<FlowVirtualSection[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [altHeld, setAltHeld] = useState(false)
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null)
+  const [viewportHeight, setViewportHeight] = useState(720)
+  const [metricsVersion, setMetricsVersion] = useState(0)
+  const [pinnedSectionIndex, setPinnedSectionIndex] = useState<number | null>(null)
+  const [visibleRange, setVisibleRange] = useState<FlowVisibleRange>({
+    startIndex: 0,
+    endIndex: -1,
+    topSpacerHeight: 0,
+    bottomSpacerHeight: 0
+  })
+
   const saveScroll = useScrollSave(onScrollSave)
   const scrollRatioRef = useRef(0)
   const hasRestoredInitialScrollRef = useRef(false)
@@ -82,11 +151,53 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   const initialReadingPercentRef = useRef(initialReadingPercent)
   const saveScrollRef = useRef(saveScroll)
   const notesRef = useRef(notes)
+  const measuredHeightsRef = useRef<Map<number, number>>(new Map())
+  const metricsRef = useRef<FlowHeightMetrics>({ heights: [], offsets: [], totalHeight: 0 })
+  const measureRafRef = useRef<number | null>(null)
+  const scrollRafRef = useRef<number | null>(null)
+  const isProgrammaticScrollRef = useRef(false)
+  const pendingRatioRestoreRef = useRef<number | null>(null)
+  const pendingJumpRef = useRef<
+    | { kind: 'toc'; headingId: string; nonce: number }
+    | { kind: 'note'; anchor: Extract<DocumentAnchor, { kind: 'flow' }>; noteId?: string; nonce: number }
+    | null
+  >(null)
 
   initialScrollPosRef.current = initialScrollPos
   initialReadingPercentRef.current = initialReadingPercent
   saveScrollRef.current = saveScroll
   notesRef.current = notes
+
+  const isVirtualized = sections.length > VIRTUALIZE_MIN_SECTIONS
+  const clampedWidthScale = Math.max(0.85, Math.min(1.45, zoom))
+  const effectiveFontSize = fontSize * zoom
+  const effectiveContentWidth = Math.max(240, Math.round(paperWidth * clampedWidthScale) - paperMarginX * 2)
+  const layoutKey = `${zoom}|${fontSize}|${paperWidth}|${paperMarginX}|${readerFontFamily}`
+
+  const metrics = useMemo(() => {
+    void metricsVersion
+    return buildHeightMetrics(sections, measuredHeightsRef.current, {
+      fontSize: effectiveFontSize,
+      contentWidth: effectiveContentWidth
+    })
+  }, [sections, effectiveFontSize, effectiveContentWidth, metricsVersion])
+  metricsRef.current = metrics
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const updateHeight = (): void => {
+      if (stage.clientHeight > 0) setViewportHeight(stage.clientHeight)
+    }
+    updateHeight()
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(stage)
+    return () => {
+      observer.disconnect()
+      if (measureRafRef.current !== null) cancelAnimationFrame(measureRafRef.current)
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -115,6 +226,10 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
     setLoading(true)
     setLoadError(null)
     setHtml('')
+    setSections([])
+    measuredHeightsRef.current.clear()
+    setPinnedSectionIndex(null)
+    pendingJumpRef.current = null
     scrollRatioRef.current = 0
     hasRestoredInitialScrollRef.current = false
 
@@ -126,6 +241,7 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
         if (cancelled) return
         chunksRef.current = parsed.chunks
         setHtml(parsed.html)
+        setSections(parsed.sections)
         onParsed(parsed.toc, parsed.chunks)
         setLoading(false)
       } catch (err) {
@@ -141,11 +257,11 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
     }
   }, [docId, format])
 
-  // Write rendered HTML once per parsed document so scroll saves never wipe injected <mark> highlights
+  // Non-virtualized path: write rendered HTML once per parsed document so scroll saves never wipe <mark>
   useLayoutEffect(() => {
     const el = proseRef.current
     const stage = stageRef.current
-    if (!el || !stage || loading || loadError || !html) return
+    if (!el || !stage || loading || loadError || !html || isVirtualized) return
     el.innerHTML = html
     applyFlowHighlights(el, notesRef.current)
     const top = getRestoredScrollTop(
@@ -163,38 +279,133 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
         true
       )
     }
-  }, [html, loading, loadError])
+  }, [html, loading, loadError, isVirtualized])
 
-  // Re-apply persistent highlights whenever HTML or notes change
+  // Non-virtualized path: re-apply persistent highlights whenever notes change
   useLayoutEffect(() => {
     const el = proseRef.current
-    if (!el || loading || loadError || !html) return
+    if (!el || loading || loadError || !html || isVirtualized) return
     applyFlowHighlights(el, notes)
-  }, [html, notes, loading, loadError])
+  }, [html, notes, loading, loadError, isVirtualized])
 
-  // Preserve reading position proportionally when paper width, margin, font, or zoom changes
+  // Virtualized path: compute range + initial scroll restore
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!isVirtualized || loading || loadError || !stage) return
+
+    if (!hasRestoredInitialScrollRef.current) {
+      hasRestoredInitialScrollRef.current = true
+      const estimatedMax = Math.max(0, metrics.totalHeight + 140 - stage.clientHeight)
+      const pct = initialReadingPercentRef.current
+      const rawPos = initialScrollPosRef.current
+      const targetTop =
+        rawPos > 0
+          ? rawPos
+          : pct !== null && pct > 0 && estimatedMax > 0
+            ? Math.round((pct / 100) * estimatedMax)
+            : 0
+      isProgrammaticScrollRef.current = true
+      stage.scrollTo({ top: Math.max(0, targetTop), behavior: 'instant' })
+      isProgrammaticScrollRef.current = false
+      const maxScroll = Math.max(estimatedMax, stage.scrollHeight - stage.clientHeight)
+      scrollRatioRef.current = maxScroll > 0 ? stage.scrollTop / maxScroll : 0
+      if (pct === null || stage.scrollTop !== rawPos) {
+        saveScrollRef.current(
+          { scrollPos: stage.scrollTop, readingPercent: getScrollReadingPercent(stage) },
+          true
+        )
+      }
+    }
+
+    const proseTop = proseRef.current ? proseRef.current.offsetTop : 76
+    if (pendingRatioRestoreRef.current !== null) {
+      const ratio = pendingRatioRestoreRef.current
+      pendingRatioRestoreRef.current = null
+      const estimatedMax = Math.max(0, metrics.totalHeight + proseTop + 64 - stage.clientHeight)
+      if (estimatedMax > 0) {
+        isProgrammaticScrollRef.current = true
+        stage.scrollTo({ top: Math.round(ratio * estimatedMax), behavior: 'instant' })
+        isProgrammaticScrollRef.current = false
+      }
+    }
+
+    const localScrollTop = Math.max(0, stage.scrollTop - proseTop)
+    const nextRange = computeVisibleRange({
+      offsets: metrics.offsets,
+      heights: metrics.heights,
+      totalHeight: metrics.totalHeight,
+      scrollTop: localScrollTop,
+      viewportHeight,
+      pinnedSectionIndex
+    })
+    setVisibleRange((prev) =>
+      prev.startIndex === nextRange.startIndex &&
+      prev.endIndex === nextRange.endIndex &&
+      prev.topSpacerHeight === nextRange.topSpacerHeight &&
+      prev.bottomSpacerHeight === nextRange.bottomSpacerHeight
+        ? prev
+        : nextRange
+    )
+  }, [isVirtualized, loading, loadError, metrics, viewportHeight, pinnedSectionIndex])
+
+  // Preserve reading position proportionally when layout or zoom changes
   useLayoutEffect(() => {
     if (loading || loadError || !hasRestoredInitialScrollRef.current) return
     const stage = stageRef.current
     if (!stage) return
+    if (isVirtualized) {
+      pendingRatioRestoreRef.current = scrollRatioRef.current
+      measuredHeightsRef.current.clear()
+      setMetricsVersion((v) => v + 1)
+      return
+    }
     const maxScroll = stage.scrollHeight - stage.clientHeight
     if (maxScroll > 0) {
+      isProgrammaticScrollRef.current = true
       stage.scrollTo({ top: Math.round(scrollRatioRef.current * maxScroll), behavior: 'instant' })
+      isProgrammaticScrollRef.current = false
     }
-  }, [paperWidth, paperMarginX, fontSize, readerFontFamily, zoom, loading, loadError])
+  }, [paperWidth, paperMarginX, fontSize, readerFontFamily, zoom, loading, loadError, isVirtualized])
 
-  // Handle jump-to-note anchor
-  useEffect(() => {
-    if (!jumpTarget || jumpTarget.anchor.kind !== 'flow' || !proseRef.current) return
-    jumpToFlowAnchor(proseRef.current, jumpTarget.anchor, jumpTarget.noteId, stageRef.current)
-  }, [jumpTarget])
+  const handleSectionMeasure = useCallback((index: number, height: number): void => {
+    const prevMeasured = measuredHeightsRef.current.get(index)
+    if (prevMeasured !== undefined && Math.abs(prevMeasured - height) < 1) return
 
-  // Handle TOC heading jump
-  useEffect(() => {
-    if (!tocJumpTarget || !proseRef.current) return
-    const target = proseRef.current.querySelector(`#${CSS.escape(tocJumpTarget.headingId)}`)
-    if (target) {
-      const stage = stageRef.current
+    const curMetrics = metricsRef.current
+    const prevEffective = prevMeasured ?? curMetrics.heights[index] ?? height
+    measuredHeightsRef.current.set(index, height)
+    const delta = height - prevEffective
+    const stage = stageRef.current
+    const secBottom = (curMetrics.offsets[index] ?? 0) + prevEffective
+
+    if (
+      stage &&
+      !isProgrammaticScrollRef.current &&
+      Math.abs(delta) >= 1 &&
+      secBottom <= stage.scrollTop + 40
+    ) {
+      stage.scrollTop += delta
+    }
+
+    if (measureRafRef.current === null) {
+      measureRafRef.current = requestAnimationFrame(() => {
+        measureRafRef.current = null
+        setMetricsVersion((v) => v + 1)
+      })
+    }
+  }, [])
+
+  // Execute pending TOC / note jump once the target virtualized section has mounted
+  useLayoutEffect(() => {
+    const pending = pendingJumpRef.current
+    const prose = proseRef.current
+    const stage = stageRef.current
+    if (!pending || !prose || !isVirtualized) return
+
+    if (pending.kind === 'toc') {
+      const target = prose.querySelector(`#${CSS.escape(pending.headingId)}`)
+      if (!target) return
+      pendingJumpRef.current = null
       if (stage) {
         const stageRect = stage.getBoundingClientRect()
         const targetRect = target.getBoundingClientRect()
@@ -205,8 +416,86 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
       void (target as HTMLElement).offsetWidth
       target.classList.add('bandu-flash')
       window.setTimeout(() => target.classList.remove('bandu-flash'), 1600)
+      isProgrammaticScrollRef.current = false
+      setPinnedSectionIndex(null)
+    } else {
+      const hasMark = pending.noteId
+        ? prose.querySelector(`mark[data-note-id="${pending.noteId}"]`)
+        : null
+      const hasBlock = prose.querySelector(`[data-block-index="${pending.anchor.blockIndex}"]`)
+      if (!hasMark && !hasBlock) return
+      pendingJumpRef.current = null
+      jumpToFlowAnchor(prose, pending.anchor, pending.noteId, stage)
+      isProgrammaticScrollRef.current = false
+      setPinnedSectionIndex(null)
     }
-  }, [tocJumpTarget])
+  }, [isVirtualized, visibleRange])
+
+  // Handle jump-to-note anchor
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.anchor.kind !== 'flow' || !proseRef.current) return
+    if (!isVirtualized) {
+      jumpToFlowAnchor(proseRef.current, jumpTarget.anchor, jumpTarget.noteId, stageRef.current)
+      return
+    }
+    const anchor = jumpTarget.anchor
+    let secIdx = findSectionForBlockIndex(sections, anchor.blockIndex)
+    if (secIdx < 0 && anchor.headingId) {
+      secIdx = findSectionForHeadingId(sections, anchor.headingId)
+    }
+    if (secIdx < 0) secIdx = 0
+    const stage = stageRef.current
+    if (stage) {
+      const proseTop = proseRef.current ? proseRef.current.offsetTop : 76
+      const approxTop = Math.max(0, proseTop + (metricsRef.current.offsets[secIdx] ?? 0) - 120)
+      isProgrammaticScrollRef.current = true
+      stage.scrollTo({ top: approxTop, behavior: 'instant' })
+    }
+    pendingJumpRef.current = {
+      kind: 'note',
+      anchor,
+      noteId: jumpTarget.noteId,
+      nonce: jumpTarget.nonce
+    }
+    setPinnedSectionIndex(secIdx)
+  }, [jumpTarget, isVirtualized, sections])
+
+  // Handle TOC heading jump
+  useEffect(() => {
+    if (!tocJumpTarget || !proseRef.current) return
+    if (!isVirtualized) {
+      const target = proseRef.current.querySelector(`#${CSS.escape(tocJumpTarget.headingId)}`)
+      if (target) {
+        const stage = stageRef.current
+        if (stage) {
+          const stageRect = stage.getBoundingClientRect()
+          const targetRect = target.getBoundingClientRect()
+          const desiredTop = Math.max(0, targetRect.top - stageRect.top + stage.scrollTop - 20)
+          stage.scrollTo({ top: desiredTop, behavior: 'smooth' })
+        }
+        target.classList.remove('bandu-flash')
+        void (target as HTMLElement).offsetWidth
+        target.classList.add('bandu-flash')
+        window.setTimeout(() => target.classList.remove('bandu-flash'), 1600)
+      }
+      return
+    }
+    const secIdx = findSectionForHeadingId(sections, tocJumpTarget.headingId)
+    if (secIdx < 0) return
+    const stage = stageRef.current
+    if (stage) {
+      const proseTop = proseRef.current ? proseRef.current.offsetTop : 76
+      const approxTop = Math.max(0, proseTop + (metricsRef.current.offsets[secIdx] ?? 0) - 20)
+      isProgrammaticScrollRef.current = true
+      stage.scrollTo({ top: approxTop, behavior: 'instant' })
+    }
+    pendingJumpRef.current = {
+      kind: 'toc',
+      headingId: tocJumpTarget.headingId,
+      nonce: tocJumpTarget.nonce
+    }
+    setPinnedSectionIndex(secIdx)
+  }, [tocJumpTarget, isVirtualized, sections])
 
   const handleScroll = (): void => {
     const stage = stageRef.current
@@ -214,6 +503,26 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
       const maxScroll = stage.scrollHeight - stage.clientHeight
       if (maxScroll > 0) scrollRatioRef.current = stage.scrollTop / maxScroll
       saveScroll({ scrollPos: stage.scrollTop, readingPercent: getScrollReadingPercent(stage) })
+      if (isVirtualized && scrollRafRef.current === null) {
+        scrollRafRef.current = requestAnimationFrame(() => {
+          scrollRafRef.current = null
+          const curStage = stageRef.current
+          if (!curStage) return
+          const curMetrics = metricsRef.current
+          const proseTop = proseRef.current ? proseRef.current.offsetTop : 76
+          const localScrollTop = Math.max(0, curStage.scrollTop - proseTop)
+          setVisibleRange(
+            computeVisibleRange({
+              offsets: curMetrics.offsets,
+              heights: curMetrics.heights,
+              totalHeight: curMetrics.totalHeight,
+              scrollTop: localScrollTop,
+              viewportHeight: curStage.clientHeight || viewportHeight,
+              pinnedSectionIndex
+            })
+          )
+        })
+      }
     }
   }
 
@@ -409,7 +718,25 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
   }
 
   const isMarqueeActive = captureMode || altHeld
-  const clampedWidthScale = Math.max(0.85, Math.min(1.45, zoom))
+  const mountedSections =
+    isVirtualized && visibleRange.endIndex >= visibleRange.startIndex
+      ? sections.slice(visibleRange.startIndex, visibleRange.endIndex + 1)
+      : []
+
+  const notesBySection = useMemo(() => {
+    if (!isVirtualized || mountedSections.length === 0) return new Map<number, NoteRecord[]>()
+    const map = new Map<number, NoteRecord[]>()
+    for (const sec of mountedSections) {
+      const secNotes = notes.filter(
+        (n) =>
+          n.anchor?.kind === 'flow' &&
+          n.anchor.blockIndex >= sec.minBlockIndex &&
+          n.anchor.blockIndex <= sec.maxBlockIndex
+      )
+      map.set(sec.index, secNotes)
+    }
+    return map
+  }, [isVirtualized, mountedSections, notes])
 
   return (
     <div
@@ -446,7 +773,35 @@ export const FlowReader: React.FC<FlowReaderProps> = ({
             onClick={handleClick}
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
-          />
+          >
+            {isVirtualized && (
+              <>
+                {visibleRange.topSpacerHeight > 0 && (
+                  <div
+                    className="flow-vspacer"
+                    style={{ height: visibleRange.topSpacerHeight }}
+                    aria-hidden="true"
+                  />
+                )}
+                {mountedSections.map((sec) => (
+                  <VirtualSectionView
+                    key={sec.index}
+                    section={sec}
+                    notes={notesBySection.get(sec.index) ?? []}
+                    layoutKey={layoutKey}
+                    onMeasure={handleSectionMeasure}
+                  />
+                ))}
+                {visibleRange.bottomSpacerHeight > 0 && (
+                  <div
+                    className="flow-vspacer"
+                    style={{ height: visibleRange.bottomSpacerHeight }}
+                    aria-hidden="true"
+                  />
+                )}
+              </>
+            )}
+          </div>
         )}
       </article>
 
