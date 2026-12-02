@@ -9,12 +9,20 @@ import {
   sanitizePaperBgPreset
 } from '../shared/appearance'
 import { DEFAULT_PROMPTS, LEGACY_DEFAULT_PROMPTS } from '../shared/defaultPrompts'
+import {
+  buildInitialModelProviders,
+  createDefaultProviders,
+  mergeModelProviderUpdates,
+  resolveActiveProvider,
+  type StoredModelProvider
+} from '../shared/modelProviders'
 import type {
   AppSettings,
   AppSettingsUpdate,
   CloseBehavior,
   CustomModelPreset,
   CustomPrompts,
+  ModelProviderProfile,
   NoteMarkStyle,
   PaperBgPreset,
   PdfLayoutMode,
@@ -22,6 +30,8 @@ import type {
 } from '../shared/types'
 
 interface StoredSettings {
+  activeProviderId: string
+  modelProviders: StoredModelProvider[]
   baseUrl: string
   model: string
   fastModel: string
@@ -52,8 +62,10 @@ interface StoredSettings {
 }
 
 const DEFAULT_SETTINGS: StoredSettings = {
+  activeProviderId: 'openai',
+  modelProviders: createDefaultProviders(),
   baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini',
+  model: 'gpt-4o',
   fastModel: 'gpt-4o-mini',
   customModelPresets: [],
   theme: 'light',
@@ -156,15 +168,43 @@ export class SettingsStore {
     this.state = this.loadFromDisk()
   }
 
+  private syncLegacyFieldsFromActiveProvider(): void {
+    const active = resolveActiveProvider(this.state.modelProviders, this.state.activeProviderId)
+    this.state.activeProviderId = active.id
+    this.state.baseUrl = active.baseUrl
+    this.state.model = active.model
+    this.state.fastModel = active.fastModel
+    if (active.encryptedApiKey) {
+      this.state.encryptedApiKey = active.encryptedApiKey
+    } else {
+      delete this.state.encryptedApiKey
+    }
+    this.state.customModelPresets = this.state.modelProviders
+      .filter((p) => !p.builtin)
+      .map(({ id, label, baseUrl, model, fastModel }) => ({ id, label, baseUrl, model, fastModel }))
+  }
+
   private loadFromDisk(): StoredSettings {
     if (!fs.existsSync(this.settingsPath)) {
-      return { ...DEFAULT_SETTINGS, customPrompts: { ...DEFAULT_PROMPTS } }
+      return {
+        ...DEFAULT_SETTINGS,
+        modelProviders: createDefaultProviders(),
+        customPrompts: { ...DEFAULT_PROMPTS }
+      }
     }
     try {
       const raw = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8')) as Partial<StoredSettings>
+      const { activeProviderId, modelProviders } = buildInitialModelProviders(raw)
+      const active = resolveActiveProvider(modelProviders, activeProviderId)
       return {
         ...DEFAULT_SETTINGS,
         ...raw,
+        activeProviderId: active.id,
+        modelProviders,
+        baseUrl: active.baseUrl,
+        model: active.model,
+        fastModel: active.fastModel,
+        ...(active.encryptedApiKey ? { encryptedApiKey: active.encryptedApiKey } : {}),
         customModelPresets: sanitizePresets(raw.customModelPresets),
         theme: raw.theme === 'dark' ? 'dark' : 'light',
         aiSearchBaseUrl: typeof raw.aiSearchBaseUrl === 'string' ? raw.aiSearchBaseUrl : '',
@@ -204,13 +244,29 @@ export class SettingsStore {
   }
 
   getPublicSettings(): AppSettings {
-    const apiKey = decryptSecret(this.state.encryptedApiKey)
+    const providers: ModelProviderProfile[] = this.state.modelProviders.map((p) => {
+      const key = decryptSecret(p.encryptedApiKey)
+      return {
+        id: p.id,
+        label: p.label,
+        baseUrl: p.baseUrl,
+        model: p.model,
+        fastModel: p.fastModel,
+        hasApiKey: key.length > 0,
+        apiKeyPreview: maskKey(key),
+        builtin: p.builtin
+      }
+    })
+    const active = resolveActiveProvider(this.state.modelProviders, this.state.activeProviderId)
+    const apiKey = decryptSecret(active.encryptedApiKey)
     const searchApiKey = decryptSecret(this.state.encryptedSearchApiKey)
     const aiSearchApiKey = decryptSecret(this.state.encryptedAiSearchApiKey)
     return {
-      baseUrl: this.state.baseUrl,
-      model: this.state.model,
-      fastModel: this.state.fastModel,
+      activeProviderId: active.id,
+      modelProviders: providers,
+      baseUrl: active.baseUrl,
+      model: active.model,
+      fastModel: active.fastModel,
       hasApiKey: apiKey.length > 0,
       apiKeyPreview: maskKey(apiKey),
       customModelPresets: this.state.customModelPresets,
@@ -241,7 +297,7 @@ export class SettingsStore {
     }
   }
 
-  getRuntimeConfig(): {
+  getRuntimeConfig(providerId?: string): {
     baseUrl: string
     model: string
     fastModel: string
@@ -256,11 +312,15 @@ export class SettingsStore {
     temperature: number
     maxTokens: number | null
   } {
+    const target = resolveActiveProvider(
+      this.state.modelProviders,
+      providerId ?? this.state.activeProviderId
+    )
     return {
-      baseUrl: this.state.baseUrl,
-      model: this.state.model,
-      fastModel: this.state.fastModel,
-      apiKey: decryptSecret(this.state.encryptedApiKey),
+      baseUrl: target.baseUrl,
+      model: target.model,
+      fastModel: target.fastModel,
+      apiKey: decryptSecret(target.encryptedApiKey),
       searchProvider: this.state.searchProvider,
       searchApiKey: decryptSecret(this.state.encryptedSearchApiKey),
       searxngUrl: this.state.searxngUrl,
@@ -274,19 +334,40 @@ export class SettingsStore {
   }
 
   saveSettings(patch: AppSettingsUpdate): AppSettings {
-    if (patch.baseUrl !== undefined) this.state.baseUrl = patch.baseUrl.trim() || DEFAULT_SETTINGS.baseUrl
-    if (patch.model !== undefined) this.state.model = patch.model.trim() || DEFAULT_SETTINGS.model
-    if (patch.fastModel !== undefined) {
-      this.state.fastModel = patch.fastModel.trim() || this.state.model
+    if (patch.modelProviders !== undefined) {
+      this.state.modelProviders = mergeModelProviderUpdates(
+        this.state.modelProviders,
+        patch.modelProviders,
+        encryptSecret
+      )
     }
-    if (patch.clearApiKey) {
-      delete this.state.encryptedApiKey
-    } else if (patch.apiKey !== undefined && patch.apiKey.trim() !== '') {
-      this.state.encryptedApiKey = encryptSecret(patch.apiKey.trim())
+    if (patch.activeProviderId !== undefined) {
+      const requested = patch.activeProviderId.trim()
+      if (this.state.modelProviders.some((p) => p.id === requested)) {
+        this.state.activeProviderId = requested
+      }
     }
-    if (patch.customModelPresets !== undefined) {
+    if (patch.modelProviders === undefined) {
+      const active = resolveActiveProvider(this.state.modelProviders, this.state.activeProviderId)
+      if (patch.baseUrl !== undefined && patch.baseUrl.trim()) {
+        active.baseUrl = patch.baseUrl.trim()
+      }
+      if (patch.model !== undefined && patch.model.trim()) {
+        active.model = patch.model.trim()
+      }
+      if (patch.fastModel !== undefined) {
+        active.fastModel = patch.fastModel.trim() || active.model
+      }
+      if (patch.clearApiKey) {
+        delete active.encryptedApiKey
+      } else if (patch.apiKey !== undefined && patch.apiKey.trim() !== '') {
+        active.encryptedApiKey = encryptSecret(patch.apiKey.trim())
+      }
+    }
+    if (patch.customModelPresets !== undefined && patch.modelProviders === undefined) {
       this.state.customModelPresets = sanitizePresets(patch.customModelPresets)
     }
+    this.syncLegacyFieldsFromActiveProvider()
     if (patch.theme !== undefined) this.state.theme = patch.theme
     if (patch.searchProvider !== undefined) this.state.searchProvider = patch.searchProvider
     if (patch.clearSearchApiKey) {

@@ -4,8 +4,8 @@
   <p><strong>一款“纸张优先，工具隐身”的沉浸式 AI 阅读学习工作台 —— 接入你自己的大模型 API，在阅读 <code>.pdf</code>、<code>.md</code>、<code>.docx</code>、<code>.txt</code> 资料时做到一划即问、随读随记、用完即隐。</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.2-2f5e4e?style=flat-square" alt="Version" />
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-2f5e4e?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Version-v1.0.3-2f5e4e?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon)-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
     <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License" />
@@ -136,20 +136,21 @@ flowchart LR
 | `⌘ + ,`（macOS） | 打开设置 |
 | `Esc` | 关闭设置、悬浮窗、悬停笔记或退出框选模式 |
 
-### 直接安装或源码构建（`Windows 10/11` & `macOS`，`Node.js >= 22`）
+### 直接安装或源码构建（`Windows 10/11` & `macOS Apple Silicon`，`Node.js >= 22`）
 
-- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.2.exe`** 或 macOS **`.dmg`**。
+- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.3.exe`** 或 macOS Apple Silicon 版 **`MoonBeam-1.0.3-arm64.dmg`**。
 - 或从源码运行打包：
 
 ```bash
 git clone https://github.com/yelle233/MoonBeam.git
 cd MoonBeam
 npm install
-npm run dev        # 启动开发模式
-npm run typecheck  # 类型检查
-npm test           # 冒烟测试
-npm run build:win  # 打包 Windows 安装版至 dist/
-npm run build:mac  # 打包 macOS .dmg 与 .zip (arm64 + x64) 至 dist/
+npm run dev              # 启动开发模式
+npm run typecheck        # 类型检查
+npm test                 # 冒烟测试
+npm run build:win        # 打包 Windows 安装版至 dist/
+npm run build:mac        # 打包 macOS Apple Silicon (arm64) .dmg 与 .zip 至 dist/
+npm run build:mac:apple  # 同上，Apple Silicon (arm64) 专用构建别名
 ```
 
 本地数据目录在 Windows 位于 `%APPDATA%\MoonBeam\`，在 macOS 位于 `~/Library/Application Support/MoonBeam/`（包含 `library.db`、`settings.json`、`files/`、`captures/`、`exports/`）。基于 MIT 协议开源。

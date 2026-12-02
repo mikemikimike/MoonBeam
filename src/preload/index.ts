@@ -56,6 +56,8 @@ const api: BanduApi = {
   saveSettings: (patch: AppSettingsUpdate) => ipcRenderer.invoke('settings:save', patch),
   testLlmConnection: (override?: AppSettingsUpdate) =>
     ipcRenderer.invoke('settings:test-llm', override),
+  fetchLlmModels: (override?: AppSettingsUpdate) =>
+    ipcRenderer.invoke('settings:fetch-llm-models', override),
   getDataDir: () => ipcRenderer.invoke('settings:get-data-dir'),
   openDataDir: () => ipcRenderer.invoke('settings:open-data-dir'),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),

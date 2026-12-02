@@ -1,6 +1,6 @@
 {
   "name": "moonbeam",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "MoonBeam (月光) — Distraction-free desktop study reader with local notes and AI assistance",
   "main": "./out/main/index.js",
   "author": "yelle233",
@@ -13,8 +13,10 @@
     "generate:icons": "node scripts/generate-icon.mjs",
     "build:win": "electron-vite build && electron-builder --win",
     "build:win:dir": "electron-vite build && electron-builder --win --dir",
-    "build:mac": "electron-vite build && electron-builder --mac",
-    "build:mac:dir": "electron-vite build && electron-builder --mac --dir",
+    "build:mac": "electron-vite build && electron-builder --mac --arm64",
+    "build:mac:dir": "electron-vite build && electron-builder --mac --arm64 --dir",
+    "build:mac:apple": "electron-vite build && electron-builder --mac --arm64",
+    "build:mac:apple:dir": "electron-vite build && electron-builder --mac --arm64 --dir",
     "test": "node --test tests/smoke.mjs"
   },
   "dependencies": {

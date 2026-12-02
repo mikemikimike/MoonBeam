@@ -26,6 +26,7 @@ interface PdfReaderProps {
   initialPdfPage: number
   initialReadingPercent: number | null
   notes: NoteRecord[]
+  activeCapture?: Extract<DocumentAnchor, { kind: 'pdf' }> | null
   jumpTarget: { anchor: DocumentAnchor; noteId?: string; nonce: number } | null
   pageJumpRequest: { page: number; nonce: number } | null
   onFitZoomChange?: (zoom: number) => void
@@ -57,8 +58,10 @@ interface PdfPageViewProps {
   zoom: number
   captureMode: boolean
   altHeld: boolean
+  panActive: boolean
   forceVisible?: boolean
   pageNotes: NoteRecord[]
+  activeCaptureRects?: Array<{ x: number; y: number; w: number; h: number }>
   flashNoteId: string | null
   chunksRef: React.MutableRefObject<DocChunkInput[]>
   registerShellRef: (pageNumber: number, el: HTMLDivElement | null) => void
@@ -91,8 +94,10 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   zoom,
   captureMode,
   altHeld,
+  panActive,
   forceVisible,
   pageNotes,
+  activeCaptureRects,
   flashNoteId,
   chunksRef,
   registerShellRef,
@@ -195,7 +200,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   const isMarqueeActive = captureMode || altHeld
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>): void => {
-    if (e.button !== 0) return
+    if (panActive || e.button !== 0) return
     if (!captureMode && !e.altKey) return
 
     e.preventDefault()
@@ -210,6 +215,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   }
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>): void => {
+    if (panActive) return
     const shell = shellRef.current
     if (!shell) return
     const rect = shell.getBoundingClientRect()
@@ -261,6 +267,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   }
 
   const handleShellClick = (e: React.MouseEvent<HTMLDivElement>): void => {
+    if (panActive) return
     const sel = window.getSelection()
     if (sel && !sel.isCollapsed) return
     const shell = shellRef.current
@@ -276,6 +283,7 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
   }
 
   const finishMarqueeOrSelection = async (e: React.MouseEvent<HTMLDivElement>): Promise<void> => {
+    if (panActive) return
     // 1. Finish marquee screenshot capture
     if (dragStartRef.current && shellRef.current && canvasRef.current) {
       const start = dragStartRef.current
@@ -431,6 +439,19 @@ const PdfPageView: React.FC<PdfPageViewProps> = ({
 
       <div ref={textLayerRef} className="pdf-text-layer" />
 
+      {activeCaptureRects?.map((r, idx) => (
+        <div
+          key={`active-capture-${idx}`}
+          className="pdf-active-capture"
+          style={{
+            left: `${r.x * 100}%`,
+            top: `${r.y * 100}%`,
+            width: `${r.w * 100}%`,
+            height: `${r.h * 100}%`
+          }}
+        />
+      ))}
+
       {marquee && (
         <div
           className="pdf-marquee"
@@ -458,6 +479,7 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
   initialPdfPage,
   initialReadingPercent,
   notes,
+  activeCapture,
   jumpTarget,
   pageJumpRequest,
   onFitZoomChange,
@@ -474,9 +496,11 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
   const chunksRef = useRef<DocChunkInput[]>([])
   const saveScroll = useScrollSave(onScrollSave)
   const scrollRatioRef = useRef(0)
+  const scrollXRatioRef = useRef(0.5)
   const currentPageRef = useRef(initialPdfPage)
   const previousLayoutRef = useRef(layoutMode)
   const restoredRef = useRef(false)
+  const panStartRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null)
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
   const [pagesMeta, setPagesMeta] = useState<PageMeta[]>([])
@@ -485,6 +509,8 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [altHeld, setAltHeld] = useState(false)
+  const [spaceHeld, setSpaceHeld] = useState(false)
+  const [isPanning, setIsPanning] = useState(false)
   const [flashNoteId, setFlashNoteId] = useState<string | null>(null)
 
   const registerShellRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
@@ -534,21 +560,41 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
       }
       return
     }
+    const maxScrollX = Math.max(0, stage.scrollWidth - stage.clientWidth)
+    const desiredLeft = maxScrollX > 0 ? Math.round(scrollXRatioRef.current * maxScrollX) : 0
     if (layoutMode === 'scroll') {
-      const maxScroll = stage.scrollHeight - stage.clientHeight
-      stage.scrollTo({ top: Math.round(scrollRatioRef.current * maxScroll), behavior: 'instant' })
+      const maxScroll = Math.max(0, stage.scrollHeight - stage.clientHeight)
+      stage.scrollTo({
+        top: Math.round(scrollRatioRef.current * maxScroll),
+        left: desiredLeft,
+        behavior: 'instant'
+      })
+    } else if (maxScrollX > 0) {
+      stage.scrollTo({ left: desiredLeft, behavior: 'instant' })
     }
   }, [effectiveZoom, layoutMode, loading, loadError, pagesMeta.length, saveScroll])
 
-  // Track Alt key state for Alt+Drag marquee hint
+  // Track Alt (marquee) and Space (pan) keys
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Alt') setAltHeld(true)
+      if (e.code === 'Space') {
+        const target = e.target as HTMLElement | null
+        if (target?.closest('input, textarea, select, button, [contenteditable]')) return
+        e.preventDefault()
+        setSpaceHeld(true)
+      }
     }
     const onKeyUp = (e: KeyboardEvent): void => {
       if (e.key === 'Alt') setAltHeld(false)
+      if (e.code === 'Space') setSpaceHeld(false)
     }
-    const onBlur = (): void => setAltHeld(false)
+    const onBlur = (): void => {
+      setAltHeld(false)
+      setSpaceHeld(false)
+      panStartRef.current = null
+      setIsPanning(false)
+    }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
@@ -558,6 +604,28 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
       window.removeEventListener('blur', onBlur)
     }
   }, [])
+
+  // Handle free panning via Space+Drag or Middle Mouse Drag
+  useEffect(() => {
+    if (!isPanning) return
+    const onMouseMove = (e: MouseEvent): void => {
+      const start = panStartRef.current
+      const stage = stageRef.current
+      if (!start || !stage) return
+      stage.scrollLeft = start.scrollLeft - (e.clientX - start.x)
+      stage.scrollTop = start.scrollTop - (e.clientY - start.y)
+    }
+    const onMouseUp = (): void => {
+      panStartRef.current = null
+      setIsPanning(false)
+    }
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [isPanning])
 
   // Load PDF document, outline & background text chunks
   useEffect(() => {
@@ -816,7 +884,10 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
 
   const handleScroll = (): void => {
     const stage = stageRef.current
-    if (stage && layoutMode === 'scroll' && !loading && !loadError) {
+    if (!stage || loading || loadError) return
+    const maxScrollX = stage.scrollWidth - stage.clientWidth
+    if (maxScrollX > 0) scrollXRatioRef.current = stage.scrollLeft / maxScrollX
+    if (layoutMode === 'scroll') {
       const page = findCurrentVisiblePage(stage)
       const maxScroll = stage.scrollHeight - stage.clientHeight
       if (maxScroll > 0) scrollRatioRef.current = stage.scrollTop / maxScroll
@@ -831,10 +902,41 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
     }
   }
 
+  const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>): void => {
+    const stage = stageRef.current
+    if (!stage) return
+    const isMiddlePan = e.button === 1
+    const isSpacePan = e.button === 0 && spaceHeld && !captureMode && !altHeld
+    if (!isMiddlePan && !isSpacePan) return
+    e.preventDefault()
+    panStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      scrollLeft: stage.scrollLeft,
+      scrollTop: stage.scrollTop
+    }
+    setIsPanning(true)
+  }
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>): void => {
+    if (!e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return
+    const stage = stageRef.current
+    if (!stage || stage.scrollWidth <= stage.clientWidth) return
+    e.preventDefault()
+    stage.scrollLeft += e.deltaY
+  }
+
   const pagedMeta = pagesMeta[activePagedNumber - 1]
+  const panActive = spaceHeld || isPanning
 
   return (
-    <div ref={stageRef} className="reader-stage pdf-reader-stage" onScroll={handleScroll}>
+    <div
+      ref={stageRef}
+      className={`reader-stage pdf-reader-stage ${isPanning ? 'is-panning' : spaceHeld ? 'is-pan-ready' : ''}`}
+      onScroll={handleScroll}
+      onMouseDown={handleStageMouseDown}
+      onWheel={handleStageWheel}
+    >
       {(captureMode || altHeld) && (
         <div className="pdf-capture-hint">
           拖拽框选区域以识别或翻译公式与图表（Esc 取消）
@@ -860,10 +962,14 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
               zoom={effectiveZoom}
               captureMode={captureMode}
               altHeld={altHeld}
+              panActive={panActive}
               forceVisible
               pageNotes={notes.filter(
                 (n) => n.anchor?.kind === 'pdf' && n.anchor.pageNumber === pagedMeta.pageNumber
               )}
+              activeCaptureRects={
+                activeCapture?.pageNumber === pagedMeta.pageNumber ? activeCapture.rects : undefined
+              }
               flashNoteId={flashNoteId}
               chunksRef={chunksRef}
               registerShellRef={registerShellRef}
@@ -905,9 +1011,13 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
                 zoom={effectiveZoom}
                 captureMode={captureMode}
                 altHeld={altHeld}
+                panActive={panActive}
                 pageNotes={notes.filter(
                   (n) => n.anchor?.kind === 'pdf' && n.anchor.pageNumber === meta.pageNumber
                 )}
+                activeCaptureRects={
+                  activeCapture?.pageNumber === meta.pageNumber ? activeCapture.rects : undefined
+                }
                 flashNoteId={flashNoteId}
                 chunksRef={chunksRef}
                 registerShellRef={registerShellRef}
