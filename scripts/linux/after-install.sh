@@ -30,20 +30,22 @@ include <tunables/global>
 
 profile $PROFILE_NAME $APP_BIN flags=(unconfined) {
   userns,
-  @{exec_path} mr,
 
   # Site-specific additions and overrides. See local/README for details.
   include if exists <local/$PROFILE_NAME>
 }
 EOF
-        if apparmor_parser --skip-kernel-load --preprocess "$TMP_PROFILE" >/dev/null 2>&1; then
+        if apparmor_parser --skip-kernel-load -Q "$TMP_PROFILE" >/dev/null 2>&1; then
             mkdir -p /etc/apparmor.d
             cp "$TMP_PROFILE" "$PROFILE_PATH"
             chmod 0644 "$PROFILE_PATH"
             if command -v apparmor_status >/dev/null 2>&1 && apparmor_status --enabled >/dev/null 2>&1; then
-                apparmor_parser -r -T -W "$PROFILE_PATH" || true
+                if apparmor_parser -r -T -W "$PROFILE_PATH"; then
+                    APPARMOR_INSTALLED=1
+                fi
+            else
+                APPARMOR_INSTALLED=1
             fi
-            APPARMOR_INSTALLED=1
             break
         fi
     done

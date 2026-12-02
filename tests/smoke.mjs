@@ -614,6 +614,8 @@ test('Linux packaging config, AppArmor/purge maintainer scripts, and cross-platf
 
   const afterInstall = fs.readFileSync(path.resolve('scripts/linux/after-install.sh'), 'utf8')
   assert.ok(afterInstall.includes('apparmor_parser --skip-kernel-load'), 'after-install must probe AppArmor ABI support')
+  assert.ok(!afterInstall.includes('@{exec_path}'), 'after-install must not reference undeclared @{exec_path}')
+  assert.ok(!afterInstall.includes('--preprocess'), 'after-install should compile-check AppArmor profile without --preprocess')
   assert.ok(afterInstall.includes('apparmor_restrict_unprivileged_userns'), 'after-install must check userns sysctl')
 
   const afterRemove = fs.readFileSync(path.resolve('scripts/linux/after-remove.sh'), 'utf8')
