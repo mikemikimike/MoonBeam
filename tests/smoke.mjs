@@ -675,3 +675,86 @@ test('PDF horizontal pan (#22), /models fetch (#19), active capture box (#18), a
     await server.close()
   }
 })
+
+test('Resizable drawers (#24) and draggable/resizable floating right drawer (#23)', async () => {
+  const {
+    clampDrawerWidths,
+    clampFloatingRect,
+    resizeFloatingRect,
+    DEFAULT_FLOATING_RECT,
+    MIN_CENTER_READER_WIDTH,
+    MIN_FLOATING_WIDTH,
+    MIN_FLOATING_HEIGHT,
+    MIN_LEFT_DRAWER_WIDTH,
+    MIN_RIGHT_DRAWER_WIDTH
+  } = await importTypeScript('../src/renderer/src/engine/workspaceLayout.ts')
+
+  // #24: Clamping protects minimum center reader space and honors min/max bounds
+  const wide = clampDrawerWidths({
+    leftWidth: 420,
+    rightWidth: 480,
+    leftOpen: true,
+    rightOpen: true,
+    rightFloating: false,
+    containerWidth: 1400
+  })
+  assert.equal(wide.leftWidth, 420)
+  assert.equal(wide.rightWidth, 480)
+
+  const tight = clampDrawerWidths({
+    leftWidth: 500,
+    rightWidth: 550,
+    leftOpen: true,
+    rightOpen: true,
+    rightFloating: false,
+    containerWidth: 960
+  })
+  assert.ok(960 - tight.leftWidth - tight.rightWidth >= MIN_CENTER_READER_WIDTH - 20)
+  assert.ok(tight.leftWidth >= MIN_LEFT_DRAWER_WIDTH && tight.rightWidth >= MIN_RIGHT_DRAWER_WIDTH)
+
+  // #23: Floating rect resolves right-aligned defaults, clamps on shrink, and preserves opposite edges on min resize
+  const initialFloat = clampFloatingRect(DEFAULT_FLOATING_RECT, { width: 1200, height: 800 })
+  assert.equal(initialFloat.x, 1200 - DEFAULT_FLOATING_RECT.width - 18)
+
+  const shrunkFloat = clampFloatingRect({ x: 950, y: 650, width: 500, height: 600 }, { width: 700, height: 500 })
+  assert.ok(shrunkFloat.x >= 8 && shrunkFloat.x + shrunkFloat.width <= 692)
+  assert.ok(shrunkFloat.y >= 8 && shrunkFloat.y + shrunkFloat.height <= 492)
+
+  const resizedSe = resizeFloatingRect(
+    { x: 100, y: 80, width: 380, height: 420 },
+    'se',
+    40,
+    60,
+    { width: 1000, height: 800 }
+  )
+  assert.deepEqual(resizedSe, { x: 100, y: 80, width: 420, height: 480 })
+
+  const resizedNwClamp = resizeFloatingRect(
+    { x: 200, y: 150, width: 340, height: 350 },
+    'nw',
+    200,
+    200,
+    { width: 1000, height: 800 }
+  )
+  assert.equal(resizedNwClamp.width, MIN_FLOATING_WIDTH)
+  assert.equal(resizedNwClamp.height, MIN_FLOATING_HEIGHT)
+  assert.equal(resizedNwClamp.x + resizedNwClamp.width, 540)
+  assert.equal(resizedNwClamp.y + resizedNwClamp.height, 500)
+
+  const appSrc = fs.readFileSync(path.resolve('src/renderer/src/App.tsx'), 'utf8')
+  const rightDrawerSrc = fs.readFileSync(path.resolve('src/renderer/src/components/RightDrawer.tsx'), 'utf8')
+  const globalCss = fs.readFileSync(path.resolve('src/renderer/src/styles/global.css'), 'utf8')
+  assert.ok(
+    appSrc.includes('drawer-resizer') &&
+      appSrc.includes('ResizeObserver') &&
+      appSrc.includes('isFloating={') &&
+      appSrc.includes('onToggleFloating={') &&
+      appSrc.includes('onResetFloating={')
+  )
+  assert.ok(
+    rightDrawerSrc.includes('is-floating') &&
+      rightDrawerSrc.includes('floating-resize-handle') &&
+      !rightDrawerSrc.includes('.scrollIntoView(')
+  )
+  assert.ok(globalCss.includes('.drawer-resizer') && globalCss.includes('.drawer-right.is-floating'))
+})
