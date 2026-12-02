@@ -4,7 +4,7 @@
   <p><strong>一款“纸张优先，工具隐身”的沉浸式 AI 阅读学习工作台 —— 接入你自己的大模型 API，在阅读 <code>.pdf</code>、<code>.md</code>、<code>.docx</code>、<code>.txt</code> 资料时做到一划即问、随读随记、用完即隐。</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.2-2f5e4e?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v1.0.3-2f5e4e?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-2f5e4e?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React" />
@@ -137,7 +137,7 @@ flowchart LR
 
 ### 直接安装或源码构建（`Windows 10/11`，`Node.js >= 22`）
 
-- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.2.exe`**。
+- 前往 [GitHub Releases](https://github.com/yelle233/MoonBeam/releases) 下载 **`MoonBeam Setup 1.0.3.exe`**。
 - 或从源码运行打包：
 
 ```bash
