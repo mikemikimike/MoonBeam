@@ -1,0 +1,137 @@
+name: Build Desktop Packages
+
+on:
+  push:
+    branches:
+      - main
+      - feat/linux
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    name: Build & Verify Linux (.deb)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run smoke tests & typecheck
+        run: |
+          npm test
+          npm run typecheck
+
+      - name: Build Linux .deb package
+        run: npm run build:linux
+
+      - name: Verify .deb install, shared libs, AppArmor & purge on Ubuntu 22.04 / 24.04 / 26.04
+        run: |
+          DEB_FILE=$(ls dist/*.deb | head -n 1)
+          echo "Testing artifact: $DEB_FILE"
+          for tag in 22.04 24.04 26.04; do
+            echo "=== Testing ubuntu:$tag ==="
+            docker run --rm \
+              -v "${{ github.workspace }}/dist:/dist:ro" \
+              -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/runner-ca.crt:ro \
+              "ubuntu:$tag" bash -e -c '
+              export DEBIAN_FRONTEND=noninteractive
+              for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+                [ -f "$f" ] && sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g" "$f"
+              done
+              printf "Acquire::https::CaInfo \"/etc/ssl/runner-ca.crt\";\nAcquire::Retries \"5\";\nAcquire::https::Timeout \"20\";\n" > /etc/apt/apt.conf.d/99ci-https
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends apparmor >/dev/null
+              apt-get install -y -qq --no-install-recommends "/dist/$(basename "'"$DEB_FILE"'")"
+
+              MISSING=$(ldd /opt/MoonBeam/moonbeam | grep "not found" || true)
+              if [ -n "$MISSING" ]; then
+                echo "Missing libraries on Ubuntu '"$tag"': $MISSING"
+                exit 1
+              fi
+              test -x /usr/bin/moonbeam
+
+              if [ -f /etc/apparmor.d/moonbeam ]; then
+                apparmor_parser --skip-kernel-load --preprocess /etc/apparmor.d/moonbeam >/dev/null
+              fi
+
+              apt-get install -y -qq --reinstall --no-install-recommends "/dist/$(basename "'"$DEB_FILE"'")"
+              test -x /usr/bin/moonbeam
+
+              apt-get purge -y -qq moonbeam
+              for p in /opt/MoonBeam /usr/bin/moonbeam /etc/alternatives/moonbeam /etc/apparmor.d/moonbeam /etc/apparmor.d/local/moonbeam /usr/share/applications/moonbeam.desktop; do
+                if [ -e "$p" ] || [ -L "$p" ]; then
+                  echo "Leftover after purge on Ubuntu '"$tag"': $p"
+                  exit 1
+                fi
+              done
+            '
+          done
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moonbeam-linux-deb-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # Windows build job is kept as a ready-to-enable template once Windows CI releases are desired.
+  # Note: On a clean Windows Server runner, pre-seeding winCodeSign (.zip, avoiding 7z symlink issues)
+  # ensures scripts/after-pack.mjs finds rcedit-x64.exe to embed resources/icon.ico.
+  #
+  # build-windows:
+  #   name: Build Windows (NSIS & Portable)
+  #   runs-on: windows-2025
+  #   steps:
+  #     - name: Checkout repository
+  #       uses: actions/checkout@v4
+  #
+  #     - name: Setup Node.js
+  #       uses: actions/setup-node@v4
+  #       with:
+  #         node-version: '22'
+  #         cache: 'npm'
+  #
+  #     - name: Install dependencies
+  #       run: npm ci
+  #
+  #     - name: Run smoke tests & typecheck
+  #       run: |
+  #         npm test
+  #         npm run typecheck
+  #
+  #     - name: Pre-populate winCodeSign cache for rcedit-x64.exe
+  #       shell: powershell
+  #       run: |
+  #         $cacheDir = Join-Path $env:LOCALAPPDATA "electron-builder\Cache\winCodeSign\winCodeSign-2.6.0"
+  #         if (-not (Test-Path (Join-Path $cacheDir "rcedit-x64.exe"))) {
+  #           New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+  #           $zipPath = Join-Path $env:TEMP "winCodeSign-2.6.0.zip"
+  #           Invoke-WebRequest -Uri "https://github.com/electron-userland/electron-builder-binaries/releases/download/winCodeSign-2.6.0/winCodeSign-2.6.0.zip" -OutFile $zipPath
+  #           Expand-Archive -Path $zipPath -DestinationPath $cacheDir -Force
+  #           Remove-Item $zipPath -Force
+  #         }
+  #
+  #     - name: Build Windows installer & portable executable
+  #       run: npm run build:win
+  #
+  #     - name: Upload Windows artifacts
+  #       uses: actions/upload-artifact@v4
+  #       with:
+  #         name: moonbeam-windows-x64
+  #         path: |
+  #           dist/*.exe
+  #           dist/*.blockmap
+  #         if-no-files-found: error

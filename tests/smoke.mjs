@@ -584,3 +584,48 @@ test('Bookshelf delete (#14), flow highlight persistence across scroll saves (#1
   assert.ok(settingsModalSrc.includes('modelProviders') && settingsModalSrc.includes('activeProviderId'))
   assert.ok(llmSrc.includes('getRuntimeConfig(override?.providerId)'))
 })
+
+test('Linux packaging config, AppArmor/purge maintainer scripts, and cross-platform defaults are valid', () => {
+  const builderYml = fs.readFileSync(path.resolve('electron-builder.yml'), 'utf8')
+  for (const needle of [
+    'linux:',
+    'deb:',
+    'StartupWMClass: moonbeam',
+    'libgtk-3-0t64 | libgtk-3-0',
+    'libasound2t64 | libasound2',
+    'libgbm1',
+    'scripts/linux/after-install.sh',
+    'scripts/linux/after-remove.sh'
+  ]) {
+    assert.ok(builderYml.includes(needle), `Missing electron-builder Linux config: ${needle}`)
+  }
+
+  const allowedMacros = new Set(['executable', 'sanitizedProductName', 'productFilename'])
+  for (const scriptRel of ['scripts/linux/after-install.sh', 'scripts/linux/after-remove.sh']) {
+    const scriptSrc = fs.readFileSync(path.resolve(scriptRel), 'utf8')
+    const macros = [...scriptSrc.matchAll(/\$\{([a-zA-Z]+)\}/g)].map((m) => m[1])
+    for (const macro of macros) {
+      assert.ok(
+        allowedMacros.has(macro),
+        `${scriptRel} contains unsupported electron-builder macro \${${macro}}`
+      )
+    }
+  }
+
+  const afterInstall = fs.readFileSync(path.resolve('scripts/linux/after-install.sh'), 'utf8')
+  assert.ok(afterInstall.includes('apparmor_parser --skip-kernel-load'), 'after-install must probe AppArmor ABI support')
+  assert.ok(afterInstall.includes('apparmor_restrict_unprivileged_userns'), 'after-install must check userns sysctl')
+
+  const afterRemove = fs.readFileSync(path.resolve('scripts/linux/after-remove.sh'), 'utf8')
+  assert.ok(afterRemove.includes('"remove"') && afterRemove.includes('"purge"'), 'after-remove must handle remove and purge')
+  assert.ok(afterRemove.includes('apparmor_parser -R'), 'after-remove must unload AppArmor profile')
+
+  const mainIndex = fs.readFileSync(path.resolve('src/main/index.ts'), 'utf8')
+  assert.ok(mainIndex.includes('fileURLToPath'), 'Main process should resolve file:// URIs from desktop %U args')
+
+  const settingsSrc = fs.readFileSync(path.resolve('src/main/settings.ts'), 'utf8')
+  assert.ok(
+    settingsSrc.includes("process.platform === 'linux' ? 'quit' : 'tray'"),
+    'Linux default closeBehavior should be quit'
+  )
+})
