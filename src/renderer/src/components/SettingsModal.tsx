@@ -429,7 +429,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     placeholder={
                       selectedProvider.hasApiKey && !selectedProvider.clearApiKey
                         ? `已保存 (${selectedProvider.apiKeyPreview})，留空保持不变`
-                        : '输入 API Key（本地 Ollama / LM Studio 可留空）'
+                        : '输入 API Key'
                     }
                   />
                   {((selectedProvider.hasApiKey && !selectedProvider.clearApiKey) ||
