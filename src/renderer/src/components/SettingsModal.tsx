@@ -413,40 +413,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              <div className="form-field">
-                <label className="form-label">API Key（各服务商独立保存）</label>
-                <div className="input-with-action">
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={selectedProvider.apiKeyInput}
-                    onChange={(e) =>
-                      updateSelectedProvider({
-                        apiKeyInput: e.target.value,
-                        clearApiKey: false
-                      })
-                    }
-                    placeholder={
-                      selectedProvider.hasApiKey && !selectedProvider.clearApiKey
-                        ? `已保存 (${selectedProvider.apiKeyPreview})，留空保持不变`
-                        : '输入 API Key'
-                    }
-                  />
-                  {((selectedProvider.hasApiKey && !selectedProvider.clearApiKey) ||
-                    selectedProvider.apiKeyInput.trim()) && (
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      onClick={() =>
-                        updateSelectedProvider({ apiKeyInput: '', clearApiKey: true })
+              {selectedProvider.id !== 'ollama' && selectedProvider.id !== 'lmstudio' && (
+                <div className="form-field">
+                  <label className="form-label">API Key</label>
+                  <div className="input-with-action">
+                    <input
+                      type="password"
+                      className="form-input"
+                      value={selectedProvider.apiKeyInput}
+                      onChange={(e) =>
+                        updateSelectedProvider({
+                          apiKeyInput: e.target.value,
+                          clearApiKey: false
+                        })
                       }
-                      title="清除此服务商已保存的 API Key"
-                    >
-                      清除
-                    </button>
-                  )}
+                      placeholder={
+                        selectedProvider.hasApiKey && !selectedProvider.clearApiKey
+                          ? `已保存 (${selectedProvider.apiKeyPreview})，留空保持不变`
+                          : '输入 API Key'
+                      }
+                    />
+                    {((selectedProvider.hasApiKey && !selectedProvider.clearApiKey) ||
+                      selectedProvider.apiKeyInput.trim()) && (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() =>
+                          updateSelectedProvider({ apiKeyInput: '', clearApiKey: true })
+                        }
+                        title="清除此服务商已保存的 API Key"
+                      >
+                        清除
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div className="form-field">
